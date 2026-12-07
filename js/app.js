@@ -6,7 +6,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.13.1'; // keep in step with version.json when publishing
+const VERSION = '1.14.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -96,6 +96,7 @@ const P = {
   cloud: '<path d="M7 18h10.5a3.5 3.5 0 0 0 .4-7A5.5 5.5 0 0 0 7.3 9.6 4.2 4.2 0 0 0 7 18z"/>',
   play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/>',
   pencil: '<path d="M4 20l4.2-1 10.3-10.3a2.1 2.1 0 0 0-3-3L5.2 16 4 20zM13.8 7.2l3 3"/>',
+  food: '<path d="M7 3v7.5M4.5 3v5a2.5 2.5 0 0 0 5 0V3M7 10.5V21M17.5 21V3c-2.3 1.3-3.7 4-3.7 7.5V14h3.7"/>',
   flame: '<path d="M12 21c-3.6 0-6.5-2.6-6.5-6.2 0-2.6 1.5-4.4 3-6 .4 1.6 1.3 2.7 2.4 3.2C10.6 8.6 12 5.6 14.5 3c.3 3 1.6 4.6 2.8 6.2 1 1.4 1.7 3 1.7 5.1 0 4-3.2 6.7-7 6.7z"/>',
 };
 const icon = (n, s = 22) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
@@ -439,7 +440,7 @@ function render(top = false) {
 }
 
 function renderTabbar() {
-  const tabs = [['workout', 'Workout', 'dumbbell'], ['history', 'History', 'history'], ['progress', 'Progress', 'chart'], ['settings', 'Settings', 'sliders']];
+  const tabs = [['workout', 'Workout', 'dumbbell'], ['history', 'History', 'history'], ['progress', 'Progress', 'chart'], ['food', 'Food', 'food'], ['settings', 'Settings', 'sliders']];
   const live = !!activeWorkout();
   tabbar.innerHTML = tabs.map(([k, label, ic]) =>
     `<button class="tab ${nav.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${icon(ic)}<span>${label}</span>${k === 'workout' && live ? '<i class="live"></i>' : ''}</button>`
@@ -1325,6 +1326,272 @@ function viewProgress() {
   return h;
 }
 
+// ---------- views: food ----------
+// Daily calories + protein. Saved foods ("My foods") add in one tap; quick add for one-offs.
+// Targets come from height, age, sex, activity, goal and the latest logged body weight
+// (Mifflin-St Jeor), and can be overridden. Profile lives in settings.food (synced).
+const ACTIVITY = [
+  [1.2, 'Sedentary', 'Desk job, little walking'],
+  [1.375, 'Lightly active', 'Train 1–3 days a week'],
+  [1.55, 'Moderately active', 'Train 3–5 days a week'],
+  [1.725, 'Very active', 'Train 6–7 days a week'],
+  [1.9, 'Extra active', 'Hard training plus a physical job'],
+];
+const PACES = { lose: [0.5, 1, 1.5, 2], gain: [0.25, 0.5, 1] }; // lb per week
+const KCAL_PER_LB = 500; // per day, for 1 lb a week
+const PROTEIN_PER_LB = 0.8;
+
+let foodDay = null;    // start of the day being viewed (null = today)
+let foodDraft = null;  // targets form
+const foodDayT = () => foodDay ?? startOfDay(Date.now());
+const latestBw = () => { const l = S.all('bodyweights').sort((a, b) => b.date - a.date)[0]; return l ? +l.lb : null; };
+const mealKcal = m => (+m.qty || 1) * (+m.kcal1 || 0);
+const mealProtein = m => (+m.qty || 1) * (+m.protein1 || 0);
+const mealsOn = t => { const d = startOfDay(t); return S.all('meals').filter(m => startOfDay(m.at) === d).sort((a, b) => b.at - a.at); };
+const fmtQty = q => fmtNum(q, 2);
+const toNum = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : NaN; };
+
+function calcTargets(p, lb) {
+  if (!p || !(lb > 0) || !(+p.age > 0) || !(+p.heightIn > 0)) return null;
+  const kg = lb * 0.45359237, cm = p.heightIn * 2.54;
+  const bmr = 10 * kg + 6.25 * cm - 5 * p.age + (p.sex === 'f' ? -161 : 5);
+  const tdee = bmr * (+p.activity || 1.55);
+  const adj = p.goal === 'lose' ? -(+p.pace || 1) * KCAL_PER_LB : p.goal === 'gain' ? (+p.pace || 0.5) * KCAL_PER_LB : 0;
+  return { tdee: Math.round(tdee / 10) * 10, kcal: Math.round((tdee + adj) / 10) * 10, protein: Math.round(lb * PROTEIN_PER_LB / 5) * 5, lb };
+}
+/** Today's targets: overrides win, otherwise the calculation (using the newest logged weight). */
+function foodTargets() {
+  const p = S.settings().food;
+  if (!p) return null;
+  const c = calcTargets(p, latestBw() ?? +p.weight);
+  const kcal = +p.kcal > 0 ? +p.kcal : c ? c.kcal : 0;
+  const protein = +p.protein > 0 ? +p.protein : c ? c.protein : 0;
+  return kcal ? { kcal, protein } : null;
+}
+/** A timestamp on the viewed day: now for today, else the same time of day on that day. */
+function foodStamp() {
+  const d = foodDayT(), now = Date.now();
+  return d === startOfDay(now) ? now : d + (now - startOfDay(now));
+}
+
+function macroBar(label, have, want, unit, isProtein) {
+  const frac = want > 0 ? Math.min(1, have / want) : 0;
+  const left = want - have;
+  const over = left < 0;
+  const note = !want ? '' : isProtein
+    ? (over || left === 0 ? 'Goal hit' : `${fmtNum(left)} ${unit} to go`)
+    : (over ? `${fmtNum(-left)} over` : `${fmtNum(left)} left`);
+  return `<div class="fb ${over && !isProtein ? 'over' : ''} ${isProtein ? 'protein' : ''}">
+    <div class="fb-top"><span>${label}</span><span><b>${fmtNum(have)}</b>${want ? ` / ${fmtNum(want)}` : ''} ${unit}</span></div>
+    <div class="goal-bar"><i style="width:${(frac * 100).toFixed(1)}%"></i></div>
+    ${note ? `<div class="muted small">${note}</div>` : ''}</div>`;
+}
+
+function viewFood() {
+  const day = foodDayT(), today = startOfDay(Date.now());
+  const list = mealsOn(day);
+  const kcal = list.reduce((n, m) => n + mealKcal(m), 0);
+  const protein = list.reduce((n, m) => n + mealProtein(m), 0);
+  const tg = foodTargets();
+  return `<header class="top"><h1>Food</h1><button class="btn ghost sm" data-act="open" data-screen="food-targets">Targets</button></header>
+    <div class="day-nav">
+      <button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Previous day">${icon('back', 20)}</button>
+      <button class="day-label" data-act="food-today">${dateLabel(day)}${day !== today ? ' <small>· back to today</small>' : ''}</button>
+      <button class="icon-btn" data-act="food-day" data-d="1" aria-label="Next day" ${day >= today ? 'disabled' : ''}>${icon('chev', 20)}</button>
+    </div>
+    ${tg ? '' : `<button class="card tour-cta" data-act="open" data-screen="food-targets">${icon('flame', 26)}
+      <span><b>Set your daily targets</b><small>Calories and protein, worked out from your height, age, weight and goal.</small></span>${icon('chev', 18)}</button>`}
+    <div class="card pad food-sum">
+      ${macroBar('Calories', kcal, tg ? tg.kcal : 0, 'kcal')}
+      ${macroBar('Protein', protein, tg ? tg.protein : 0, 'g', true)}
+    </div>
+    <button class="btn primary big block food-add" data-act="food-add">${icon('plus', 20)} Add food</button>
+    <div class="section-head"><h2>${day === today ? 'Today' : 'Eaten'}${list.length ? ` · ${list.length}` : ''}</h2>
+      <button class="btn ghost sm" data-act="open" data-screen="foods">My foods</button></div>
+    ${list.length ? `<div class="card list">${list.map(m => `
+      <button class="row-item food-row" data-act="food-entry" data-id="${m.id}">
+        <span style="min-width:0"><span class="clamp block">${esc(m.name)}${(+m.qty || 1) !== 1 ? ` <span class="muted">× ${fmtQty(m.qty)}</span>` : ''}</span>
+          <small class="faint">${timeOfDay(m.at)}</small></span>
+        <span class="meta"><b class="text">${fmtNum(mealKcal(m))}</b>&nbsp;kcal · ${fmtNum(mealProtein(m))} g</span></button>`).join('')}</div>`
+      : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}`;
+}
+
+// --- add food: my foods list + quick add ---
+function openFoodAdd() {
+  openSheet(`<div class="sheet-head"><input id="food-q" class="input" placeholder="Search my foods" autocomplete="off" enterkeyhint="search">
+    <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
+    <div class="food-add-btns"><button class="btn sm" data-act="food-form" data-mode="quick">${icon('plus', 16)} Quick add</button>
+      <button class="btn sm" data-act="food-form" data-mode="new">${icon('plus', 16)} New food</button></div>
+    <div class="sheet-body" id="food-list"></div>`, { kind: 'food-add' }, 'top');
+  renderFoodList('');
+}
+function renderFoodList(q) {
+  const list = document.getElementById('food-list');
+  if (!list) return;
+  const qq = q.trim().toLowerCase();
+  const foods = S.all('foods').filter(f => !qq || f.name.toLowerCase().includes(qq))
+    .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0) || a.name.localeCompare(b.name));
+  let h = '';
+  if (qq && !foods.some(f => f.name.toLowerCase() === qq)) {
+    h += `<button class="pick-item create" data-act="food-form" data-mode="new" data-name="${esc(q.trim())}">${icon('plus', 18)}<span>Create “${esc(q.trim())}”</span></button>`;
+  }
+  if (foods.length) h += `<div class="pick-group">${qq ? 'My foods' : 'Recent'}</div>` + foods.map(f =>
+    `<button class="pick-item" data-act="food-pick" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g</small></button>`).join('');
+  if (!S.all('foods').length) h += '<p class="muted" style="padding:16px;line-height:1.5">Save the foods and meals you eat often with <b>New food</b>. After that they’re one tap away here.</p>';
+  else if (!foods.length && !qq) h += '<p class="muted" style="padding:16px">No foods yet.</p>';
+  list.innerHTML = h;
+  list.scrollTop = 0;
+}
+function addMeal(name, kcal1, protein1, foodId = null) {
+  S.put('meals', { at: foodStamp(), name, qty: 1, kcal1, protein1, foodId });
+  if (foodId) { const f = S.get('foods', foodId); if (f) S.put('foods', { ...f, lastUsed: Date.now(), uses: (f.uses || 0) + 1 }); }
+}
+
+// --- food form: quick add / new food / create / edit a saved food ---
+function openFoodForm(mode, opts = {}) {
+  const f = opts.id ? S.get('foods', opts.id) : null;
+  const draft = f ? { name: f.name, kcal: String(f.kcal), protein: String(f.protein) }
+    : { name: opts.name || '', kcal: '', protein: '' };
+  const save = mode === 'new' || mode === 'create' || mode === 'edit';
+  const title = { quick: 'Quick add', new: 'New food', create: 'New food', edit: 'Edit food' }[mode];
+  const adds = mode === 'quick' || mode === 'new';
+  openSheet(`<div class="sheet-head"><div class="bar-title" style="flex:1">${title}</div>
+      <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
+    <div class="sheet-body sheet-pad">
+      <label class="field"><span>Name${mode === 'quick' ? ' (optional)' : ''}</span><input class="input" data-bind="ff-name" value="${esc(draft.name)}" placeholder="${mode === 'quick' ? 'Quick add' : 'e.g. Protein shake'}" autocomplete="off"></label>
+      <div class="field-row">
+        <label class="field"><span>Calories</span><input class="input" inputmode="numeric" data-bind="ff-kcal" value="${esc(draft.kcal)}" placeholder="0"></label>
+        <label class="field"><span>Protein (g)</span><input class="input" inputmode="decimal" data-bind="ff-protein" value="${esc(draft.protein)}" placeholder="0"></label>
+      </div>
+      ${adds ? `<label class="row-item check-row"><span>Save to My foods<small class="faint block">Add it again later in one tap</small></span><input type="checkbox" class="switch" data-bind="ff-save" ${save ? 'checked' : ''}></label>` : ''}
+      <div class="stack">
+        <button class="btn primary big block" data-act="ff-submit">${adds ? `${icon('plus', 18)} Add to ${foodDayT() === startOfDay(Date.now()) ? 'today' : dateLabel(foodDayT())}` : 'Save'}</button>
+        ${mode === 'edit' ? '<button class="btn ghost danger-text block" data-act="ff-delete">Delete food</button>' : ''}
+      </div>
+    </div>`, { kind: 'food-form', mode, id: opts.id || null, draft: { ...draft, save } }, 'top');
+  const first = sheetEl.querySelector(mode === 'quick' || draft.name ? '[data-bind="ff-kcal"]' : '[data-bind="ff-name"]');
+  if (first) first.focus();
+}
+function submitFoodForm() {
+  const st = sheetState;
+  if (!st || st.kind !== 'food-form') return;
+  const d = st.draft;
+  const kcal = toNum(d.kcal), protein = toNum(d.protein) || 0;
+  const name = d.name.trim();
+  if (!(kcal >= 0) || (!(kcal > 0) && !(protein > 0))) { toast('Enter the calories'); return; }
+  if (protein < 0) { toast('Protein can’t be negative'); return; }
+  const k = Math.round(kcal), p = Math.round(protein * 10) / 10;
+  if ((d.save || st.mode === 'edit') && !name) { toast('Give it a name to save it'); return; }
+  let foodId = null;
+  if (st.mode === 'edit') {
+    const f = S.get('foods', st.id);
+    if (f) S.put('foods', { ...f, name, kcal: k, protein: p });
+  } else if (d.save) {
+    const dup = S.all('foods').find(f => f.name.toLowerCase() === name.toLowerCase());
+    foodId = S.put('foods', { ...(dup || {}), name, kcal: k, protein: p }).id;
+  }
+  const adds = st.mode === 'quick' || st.mode === 'new';
+  if (adds) addMeal(name || 'Quick add', k, p, foodId);
+  sheetState = null; closeSheet();
+  render();
+  toast(adds ? `Added ${name || 'quick add'}` : 'Food saved');
+}
+
+// --- edit a logged entry ---
+function openMealSheet(id) {
+  const m = S.get('meals', id);
+  if (!m) return;
+  const d = new Date(m.at);
+  const draft = { qty: String(+m.qty || 1), kcal1: String(m.kcal1 ?? ''), protein1: String(m.protein1 ?? ''), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+  const per = m.foodId || (+m.qty || 1) !== 1;
+  openSheet(`<div class="sheet-head"><div class="bar-title clamp" style="flex:1">${esc(m.name)}</div>
+      <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
+    <div class="sheet-body sheet-pad">
+      ${per ? `<div class="ss-label">Servings</div>
+      <div class="ss-row" style="margin-bottom:14px">
+        <button class="ss-btn" data-act="fe-step" data-d="-0.5">−½</button>
+        <input class="input fe-qty" inputmode="decimal" data-bind="fe-qty" value="${esc(draft.qty)}" aria-label="Servings">
+        <button class="ss-btn" data-act="fe-step" data-d="0.5">+½</button>
+      </div>` : ''}
+      <div class="field-row">
+        <label class="field"><span>Calories${per ? ' each' : ''}</span><input class="input" inputmode="numeric" data-bind="fe-kcal1" value="${esc(draft.kcal1)}"></label>
+        <label class="field"><span>Protein (g)${per ? ' each' : ''}</span><input class="input" inputmode="decimal" data-bind="fe-protein1" value="${esc(draft.protein1)}"></label>
+      </div>
+      <label class="field"><span>Time</span><input class="input" type="time" data-bind="fe-time" value="${draft.time}"></label>
+      <p class="muted small" id="fe-total" style="margin:0 2px 4px"></p>
+      <div class="stack">
+        <button class="btn primary big block" data-act="fe-save">Save</button>
+        <button class="btn ghost danger-text block" data-act="fe-delete">Delete</button>
+      </div>
+    </div>`, { kind: 'meal', id, draft }, 'top');
+  updateMealTotal();
+}
+function updateMealTotal() {
+  const el = document.getElementById('fe-total');
+  const st = sheetState;
+  if (!el || !st || st.kind !== 'meal') return;
+  const q = toNum(st.draft.qty) || 0;
+  el.innerHTML = `Total <b class="text">${fmtNum(q * (toNum(st.draft.kcal1) || 0))} kcal</b> · ${fmtNum(q * (toNum(st.draft.protein1) || 0), 1)} g protein`;
+}
+
+// --- My foods screen ---
+function viewFoods() {
+  const foods = S.all('foods').sort((a, b) => a.name.localeCompare(b.name));
+  return `${topBar('My foods', `<button class="btn ghost sm" data-act="food-form" data-mode="create">${icon('plus', 18)} New</button>`)}
+    ${foods.length ? `<div class="card list">${foods.map(f => `
+      <button class="row-item" data-act="food-form" data-mode="edit" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span>
+        <span class="meta">${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g ${icon('chev', 18)}</span></button>`).join('')}</div>`
+      : '<div class="empty">Save foods and meals you eat often, like “Protein shake” or “Chicken &amp; rice”. Then add them from the Food tab in one tap.</div>'}`;
+}
+
+// --- targets ---
+function viewFoodTargets() {
+  const f = foodDraft;
+  if (!f) return notFound();
+  const c = calcTargets(draftProfile(), toNum(f.weight));
+  const seg = (k, opts) => `<div class="seg seg-wide">${opts.map(([v, l]) => `<button class="${f[k] === v ? 'on' : ''}" data-act="fd-set" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  return `${topBar('Daily targets', `<button class="btn primary sm" data-act="save-food-targets">Save</button>`)}
+    <div class="field"><span class="flabel">Sex</span>${seg('sex', [['m', 'Male'], ['f', 'Female']])}</div>
+    <div class="field-row three">
+      <label class="field"><span>Age</span><input class="input" inputmode="numeric" data-bind="fd-age" value="${esc(f.age)}" placeholder="30"></label>
+      <label class="field"><span>Height (ft)</span><input class="input" inputmode="numeric" data-bind="fd-ft" value="${esc(f.ft)}" placeholder="5"></label>
+      <label class="field"><span>(in)</span><input class="input" inputmode="decimal" data-bind="fd-in" value="${esc(f.in)}" placeholder="10"></label>
+    </div>
+    <label class="field"><span>Body weight (lb)${latestBw() ? ' · from your last weigh-in' : ''}</span><input class="input" inputmode="decimal" data-bind="fd-weight" value="${esc(f.weight)}" placeholder="180"></label>
+    <label class="field"><span>Activity</span><select class="input" data-bind="fd-activity">${ACTIVITY.map(([v, l, d]) => `<option value="${v}" ${+f.activity === v ? 'selected' : ''}>${l} · ${d}</option>`).join('')}</select></label>
+    <div class="field"><span class="flabel">Goal</span>${seg('goal', [['lose', 'Lose fat'], ['maintain', 'Maintain'], ['gain', 'Build muscle']])}</div>
+    ${f.goal !== 'maintain' ? `<label class="field"><span>Pace</span><select class="input" data-bind="fd-pace">${PACES[f.goal].map(p =>
+      `<option value="${p}" ${+f.pace === p ? 'selected' : ''}>${fmtQty(p)} lb a week (${f.goal === 'lose' ? '−' : '+'}${fmtNum(p * KCAL_PER_LB)} kcal a day)</option>`).join('')}</select></label>` : ''}
+    <div class="card pad food-result" id="fd-result">${foodResultHTML(c)}</div>
+    <div class="section-head"><h2>Your own numbers (optional)</h2></div>
+    <div class="field-row">
+      <label class="field"><span>Calories</span><input class="input" inputmode="numeric" data-bind="fd-kcal" value="${esc(f.kcal)}" placeholder="${c ? fmtNum(c.kcal).replace(/,/g, '') : 'auto'}"></label>
+      <label class="field"><span>Protein (g)</span><input class="input" inputmode="numeric" data-bind="fd-protein" value="${esc(f.protein)}" placeholder="${c ? c.protein : 'auto'}"></label>
+    </div>
+    <p class="faint small" style="margin:0 2px">Leave these empty to use the suggestion. It updates by itself as you log your body weight on the Progress tab.</p>`;
+}
+function draftProfile() {
+  const f = foodDraft;
+  return { sex: f.sex, age: toNum(f.age), heightIn: (toNum(f.ft) || 0) * 12 + (toNum(f.in) || 0), activity: +f.activity, goal: f.goal, pace: +f.pace };
+}
+function foodResultHTML(c) {
+  if (!c) return '<span class="muted">Fill in your age, height and weight to see your targets.</span>';
+  const low = c.kcal < (foodDraft.sex === 'f' ? 1200 : 1500);
+  return `<div class="fr-row"><span class="muted">Maintenance</span><b>${fmtNum(c.tdee)} kcal</b></div>
+    <div class="fr-row"><span>Daily target</span><b class="accent">${fmtNum(c.kcal)} kcal</b></div>
+    <div class="fr-row"><span>Protein (${PROTEIN_PER_LB} g per lb)</span><b class="accent">${fmtNum(c.protein)} g</b></div>
+    ${low ? '<p class="warn small">That’s very low. Try a slower pace, and check with a doctor before eating this little.</p>' : ''}`;
+}
+function updateFoodResult() {
+  const el = document.getElementById('fd-result');
+  if (el && foodDraft) el.innerHTML = foodResultHTML(calcTargets(draftProfile(), toNum(foodDraft.weight)));
+}
+function logBodyWeight(lb) {
+  const today = startOfDay(Date.now());
+  const existing = S.all('bodyweights').find(b => startOfDay(b.date) === today);
+  S.put('bodyweights', existing ? { ...existing, lb } : { date: Date.now(), lb });
+}
+
 // ---------- views: settings ----------
 function viewSettings() {
   const st = S.settings();
@@ -1506,6 +1773,7 @@ const TABS = {
   workout: () => { const w = activeWorkout(); return w ? viewActive(w) : viewHome(); },
   history: viewHistory,
   progress: viewProgress,
+  food: viewFood,
   settings: viewSettings,
 };
 const SCREENS = {
@@ -1516,8 +1784,20 @@ const SCREENS = {
   'exercise-edit': viewExerciseEdit,
   exercises: viewExerciseList,
   goal: viewGoal,
+  'food-targets': viewFoodTargets,
+  foods: viewFoods,
 };
 const ON_OPEN = {
+  'food-targets': () => {
+    const p = S.settings().food || {};
+    const w = latestBw() ?? p.weight;
+    const h = +p.heightIn || 0;
+    foodDraft = {
+      sex: p.sex || 'm', age: p.age ? String(p.age) : '', ft: h ? String(Math.floor(h / 12)) : '', in: h ? String(Math.round((h % 12) * 10) / 10) : '',
+      weight: w ? String(w) : '', activity: +p.activity || 1.55, goal: p.goal || 'maintain', pace: +p.pace || 1,
+      kcal: p.kcal ? String(p.kcal) : '', protein: p.protein ? String(p.protein) : '',
+    };
+  },
   run: id => {
     if (id && id !== 'new') {
       const r = S.get('runs', id);
@@ -1551,6 +1831,76 @@ const ACTIONS = {
   back: () => back(),
   'close-sheet': () => closeSheet(),
   'confirm-yes': () => { const s = sheetState; sheetState = null; closeSheet(); if (s && s.res) s.res(true); },
+
+  // food
+  'food-day': el => { foodDay = Math.min(startOfDay(Date.now()), startOfDay(shiftDays(foodDayT(), Number(el.dataset.d)))); render(); },
+  'food-today': () => { foodDay = null; render(); },
+  'food-add': () => openFoodAdd(),
+  'food-pick': el => {
+    const f = S.get('foods', el.dataset.id);
+    if (!f) return;
+    addMeal(f.name, f.kcal, f.protein, f.id);
+    closeSheet(); render();
+    toast(`Added ${f.name}`);
+  },
+  'food-form': el => openFoodForm(el.dataset.mode, { name: el.dataset.name || '', id: el.dataset.id || null }),
+  'ff-submit': () => submitFoodForm(),
+  'ff-delete': async () => {
+    const st = sheetState;
+    if (!st || st.kind !== 'food-form' || !st.id) return;
+    const id = st.id;
+    sheetState = null; closeSheet();
+    if (await confirmBox('Delete this food?', 'It’s removed from My foods. Days you already logged keep it.', 'Delete', true)) { S.remove('foods', id); render(); }
+  },
+  'food-entry': el => openMealSheet(el.dataset.id),
+  'fe-step': el => {
+    const st = sheetState;
+    if (!st || st.kind !== 'meal') return;
+    const q = Math.max(0.5, Math.round(((toNum(st.draft.qty) || 0) + Number(el.dataset.d)) * 2) / 2);
+    st.draft.qty = String(q);
+    const inp = sheetEl.querySelector('.fe-qty'); if (inp) inp.value = fmtQty(q);
+    updateMealTotal();
+  },
+  'fe-save': () => {
+    const st = sheetState;
+    if (!st || st.kind !== 'meal') return;
+    const m = S.get('meals', st.id);
+    if (!m) return;
+    const d = st.draft, qty = toNum(d.qty), k = toNum(d.kcal1), p = toNum(d.protein1) || 0;
+    if (!(qty > 0)) { toast('Enter how many servings'); return; }
+    if (!(k >= 0) || p < 0) { toast('Check the calories and protein'); return; }
+    const [hh, mm] = String(d.time || '').split(':').map(Number);
+    const at = new Date(m.at);
+    if (hh >= 0 && mm >= 0) at.setHours(hh, mm, 0, 0);
+    S.put('meals', { ...m, qty, kcal1: Math.round(k), protein1: Math.round(p * 10) / 10, at: at.getTime() });
+    sheetState = null; closeSheet(); render();
+  },
+  'fe-delete': () => {
+    const st = sheetState;
+    if (!st || st.kind !== 'meal') return;
+    S.remove('meals', st.id);
+    sheetState = null; closeSheet(); render();
+    toast('Removed');
+  },
+  'fd-set': el => {
+    foodDraft[el.dataset.k] = el.dataset.v;
+    if (el.dataset.k === 'goal' && el.dataset.v !== 'maintain' && !PACES[el.dataset.v].includes(+foodDraft.pace)) foodDraft.pace = el.dataset.v === 'lose' ? 1 : 0.5;
+    render();
+  },
+  'save-food-targets': () => {
+    const f = foodDraft, p = draftProfile(), lb = toNum(f.weight);
+    if (!(p.age >= 13 && p.age <= 100)) { toast('Enter your age'); return; }
+    if (!(p.heightIn >= 36 && p.heightIn <= 96)) { toast('Enter your height in feet and inches'); return; }
+    if (!(lb > 50 && lb < 1000)) { toast('Enter your body weight in lb'); return; }
+    const kcal = toNum(f.kcal), protein = toNum(f.protein);
+    if (String(f.kcal).trim() && !(kcal >= 800 && kcal <= 10000)) { toast('Calories should be between 800 and 10,000'); return; }
+    if (String(f.protein).trim() && !(protein > 0 && protein < 600)) { toast('Check your protein number'); return; }
+    S.setSettings({ food: { ...p, weight: lb, kcal: kcal > 0 ? Math.round(kcal) : null, protein: protein > 0 ? Math.round(protein) : null } });
+    if (latestBw() !== lb) logBodyWeight(lb);
+    back();
+    toast('Targets saved');
+  },
+
 
   // workout
   start: el => startWorkout(el.dataset.routine ? S.get('routines', el.dataset.routine) : null),
@@ -1926,6 +2276,22 @@ const BINDS = {
   'x-group': el => { exDraft.group = el.value; },
   'x-rest': el => { exDraft.rest = Number(el.value); },
   bw: el => { bwInput = el.value; },
+  'ff-name': el => { if (sheetState && sheetState.draft) sheetState.draft.name = el.value; },
+  'ff-kcal': el => { if (sheetState && sheetState.draft) sheetState.draft.kcal = el.value; },
+  'ff-protein': el => { if (sheetState && sheetState.draft) sheetState.draft.protein = el.value; },
+  'ff-save': el => { if (sheetState && sheetState.draft) sheetState.draft.save = el.checked; },
+  'fe-qty': el => { if (sheetState && sheetState.kind === 'meal') { sheetState.draft.qty = el.value; updateMealTotal(); } },
+  'fe-kcal1': el => { if (sheetState && sheetState.kind === 'meal') { sheetState.draft.kcal1 = el.value; updateMealTotal(); } },
+  'fe-protein1': el => { if (sheetState && sheetState.kind === 'meal') { sheetState.draft.protein1 = el.value; updateMealTotal(); } },
+  'fe-time': el => { if (sheetState && sheetState.kind === 'meal') sheetState.draft.time = el.value; },
+  'fd-age': el => { foodDraft.age = el.value; updateFoodResult(); },
+  'fd-ft': el => { foodDraft.ft = el.value; updateFoodResult(); },
+  'fd-in': el => { foodDraft.in = el.value; updateFoodResult(); },
+  'fd-weight': el => { foodDraft.weight = el.value; updateFoodResult(); },
+  'fd-activity': el => { foodDraft.activity = Number(el.value); updateFoodResult(); },
+  'fd-pace': el => { foodDraft.pace = Number(el.value); updateFoodResult(); },
+  'fd-kcal': el => { foodDraft.kcal = el.value; },
+  'fd-protein': el => { foodDraft.protein = el.value; },
   'set-defaultRest': el => S.setSettings({ defaultRest: Number(el.value) }),
   push: async el => {
     if (pushBusy) return;
@@ -1954,6 +2320,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'pick-q') return renderPickList(el.value);
+  if (el.id === 'food-q') return renderFoodList(el.value);
   if (el.classList.contains('ss-val')) return onSetSheetInput(el);
   const b = el.dataset && el.dataset.bind;
   if (b && BINDS[b]) BINDS[b](el);
@@ -2048,6 +2415,8 @@ const TOUR_STEPS = [
   { target: () => sectionCard('Workout length'), title: 'Workout length', text: 'How long your sessions take: average, longest, and your total time this month.', before: () => go('progress') },
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
+  { target: '.food-sum', title: 'Food', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
+  { target: '.food-add', title: 'Add food in one tap', text: 'Save foods you eat often under <b>My foods</b> and add them in one tap, or use <b>Quick add</b> for anything else. Tap a logged food to change servings or delete it.', before: () => { foodDay = null; go('food'); } },
   { target: () => document.querySelector('[data-bind="push"]')?.closest('.row-item'), title: 'Lock-screen alerts', text: 'Turn this on and your phone buzzes when rest is over, even when it’s locked or on silent.', before: () => go('settings') },
   { target: '#sync-card', title: 'Cloud sync', text: 'Sign in and your workouts sync between your phone and computer. Everything works offline too and catches up when you’re back online.', before: () => go('settings') },
   { title: 'That’s it!', text: 'Tap <b>Done</b> to leave the tour and get back to your own data. You can replay it any time from <b>Settings</b>.', before: () => go('settings') },

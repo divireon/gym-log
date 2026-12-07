@@ -5,7 +5,7 @@
 
 const DATA_KEY = 'gym.data.v1';
 const META_KEY = 'gym.meta.v1';
-export const COLLS = ['exercises', 'routines', 'workouts', 'runs', 'bodyweights', 'goals', 'settings'];
+export const COLLS = ['exercises', 'routines', 'workouts', 'runs', 'bodyweights', 'goals', 'settings', 'foods', 'meals'];
 
 let db = {};
 let meta = {};
@@ -16,6 +16,9 @@ function load() {
   for (const c of COLLS) if (!db[c] || typeof db[c] !== 'object') db[c] = {};
   try { meta = JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch { meta = {}; }
   if (!meta.outbox) meta.outbox = {};
+  // v2 added food collections. Older versions skipped those rows while syncing, so pull
+  // everything once more (records that are already up to date are simply ignored).
+  if ((meta.schema || 0) < 2) { delete meta.lastPull; meta.schema = 2; }
 }
 load();
 
@@ -108,7 +111,9 @@ export const pendingCount = () => Object.keys(meta.outbox).length;
 
 /** Merge a record from elsewhere; newest updatedAt wins. Returns true if applied. */
 export function applyRemote(c, rec) {
-  if (!db[c] || !rec || !rec.id) return false;
+  if (!rec || !rec.id) return false;
+  // Keep collections this version doesn't know yet, so a later update still has them.
+  if (!db[c]) { if (typeof c !== 'string' || !/^[a-z_]{1,32}$/.test(c)) return false; db[c] = {}; }
   const cur = db[c][rec.id];
   if (cur && (cur.updatedAt || 0) >= (rec.updatedAt || 0)) return false;
   db[c][rec.id] = rec;

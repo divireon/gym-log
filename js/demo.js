@@ -9,10 +9,11 @@ export function buildDemo() {
   const now = Date.now();
   let n = 0;
   const id = p => `demo_${p}_${++n}`;
-  const db = { exercises: {}, routines: {}, workouts: {}, runs: {}, bodyweights: {}, goals: {}, settings: {} };
+  const db = { exercises: {}, routines: {}, workouts: {}, runs: {}, bodyweights: {}, goals: {}, settings: {}, foods: {}, meals: {} };
 
   for (const e of SEED_EXERCISES) db.exercises[e.id] = { ...e, updatedAt: 0 };
-  db.settings.main = { id: 'main', defaultRest: 90, vibrate: true, wakeLock: true, updatedAt: 0 };
+  db.settings.main = { id: 'main', defaultRest: 90, vibrate: true, wakeLock: true, updatedAt: 0,
+    food: { sex: 'm', age: 30, heightIn: 70, weight: 182.8, activity: 1.55, goal: 'lose', pace: 1, kcal: null, protein: null } };
 
   // a day N days ago at a given hour
   const at = (daysAgo, hour, min = 0) => { const d = new Date(now - daysAgo * DAY); d.setHours(hour, min, 0, 0); return Math.min(d.getTime(), now - 60000); };
@@ -92,6 +93,15 @@ export function buildDemo() {
   goal({ kind: 'run_dist', target: 5, start: 3 });
   goal({ kind: 'bodyweight', target: 180, start: 186.4 });
   goal({ kind: 'weekly', target: 3 });
+
+  // food: a few saved foods, and today's meals so far
+  const food = (name, kcal, protein) => { const f = { id: id('food'), name, kcal, protein, lastUsed: now, updatedAt: now }; db.foods[f.id] = f; return f; };
+  const oats = food('Oatmeal with banana', 380, 12), shake = food('Protein shake', 160, 30);
+  const bowl = food('Chicken & rice bowl', 620, 48); food('Greek yogurt', 150, 17);
+  [[oats, 7, 30, 1], [shake, 10, 15, 1], [bowl, 13, 0, 1]].forEach(([f, h, m, qty]) => {
+    const r = { id: id('meal'), at: at(0, h, m), name: f.name, qty, kcal1: f.kcal, protein1: f.protein, foodId: f.id, updatedAt: now };
+    db.meals[r.id] = r;
+  });
 
   return { db, routines: { push, pull, legs } };
 }
