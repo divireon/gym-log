@@ -6,7 +6,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.13.0'; // keep in step with version.json when publishing
+const VERSION = '1.13.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -752,13 +752,18 @@ function guessDay(entries) {
 const dayFor = (name, entries) => DAYS.includes(name) ? name : TIME_NAME.test(name || '') ? guessDay(entries) : null;
 const dayChips = (sel, act, id = '') => `<div class="chips day-chips">${DAYS.map(d =>
   `<button class="chip ${d === sel ? 'on' : ''}" data-act="${act}" data-day="${d}"${id ? ` data-id="${id}"` : ''}>${d}</button>`).join('')}</div>`;
-/** Rename finished workouts still called "Morning/Afternoon/Evening workout" from their exercises. */
+/** Rename finished workouts and routines still called "Morning/Afternoon/Evening workout" from their exercises. */
 function nameOldWorkouts() {
   if (S.isDemo()) return;
   for (const w of finished()) {
     if (!TIME_NAME.test(w.name || '')) continue;
     const d = guessDay(w.entries);
     if (d) { w.name = d; S.put('workouts', w); }
+  }
+  for (const r of S.all('routines')) {
+    if (!TIME_NAME.test(r.name || '')) continue;
+    const d = guessDay((r.items || []).map(it => ({ exId: it.exId, sets: Array.from({ length: Math.max(1, +it.sets || 1) }) })));
+    if (d) { r.name = d; S.put('routines', r); }
   }
 }
 let finishDay = null;
