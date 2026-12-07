@@ -198,6 +198,7 @@ p { margin: 0; }
 /* burn (drop) sets */
 .set.burn .set-no, .burn-text, .d-set .n.burn-text { color: var(--burn); }
 .set.burn.done { background: var(--burn-soft); }
+.burn-fill { grid-column: 2 / -2; color: var(--burn); font-weight: 600; font-size: 14px; padding-left: 2px; }
 .set.burn.done .check { background: var(--burn); color: #2a1203; }
 .btn.ghost.burn-btn { color: var(--burn); }
 .badge.burn { background: var(--burn-soft); color: var(--burn); }

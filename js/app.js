@@ -6,7 +6,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.11.1'; // keep in step with version.json when publishing
+const VERSION = '1.12.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -113,7 +113,8 @@ const finished = () => S.all('workouts').filter(w => w.endedAt).sort((a, b) => b
 const runList = () => S.all('runs').sort((a, b) => b.date - a.date);
 const activities = () => [...finished().map(w => w.startedAt), ...S.all('runs').map(r => r.date)];
 const newSet = (burn = false) => ({ id: S.uid(), lb: '', reps: '', sec: '', lvl: '', done: false, ...(burn ? { burn: true } : {}) });
-// Burn sets (drop sets) count toward sets and volume, but not toward suggestions, PRs or charts.
+// Burn sets (drop sets) are just a marker: no numbers, only that one was done. They count toward
+// the set total, but not toward suggestions, PRs or charts. (Older burn sets may still hold numbers.)
 const isBurn = s => !!(s && s.burn);
 const workSets = sets => sets.filter(s => !isBurn(s));
 /** Position of set j among sets of its own kind (work sets and burn sets are numbered apart). */
@@ -177,6 +178,7 @@ function bests(exId, { skipSetId = null, excludeWorkout = null } = {}) {
 
 /** A checked set that still needs its numbers (✓ was tapped with empty boxes). */
 function setMissing(t, s) {
+  if (isBurn(s)) return false; // burn sets carry no numbers
   if (t === 'time' || t === 'cardio') return !(+s.sec > 0); // the level is optional
   return !(+s.reps > 0) || (t === 'weight' && (s.lb === '' || s.lb == null));
 }
@@ -233,12 +235,14 @@ function weekStreak() {
 
 function fmtSetShort(t, s) {
   if (!s) return '—';
+  if (isBurn(s)) return 'Burn';
   if (t === 'time') return fmtClock(+s.sec);
   if (t === 'cardio') return fmtClock(+s.sec) + (+s.lvl > 0 ? ` · L${fmtNum(s.lvl, 1)}` : '');
   if (t === 'bodyweight') return (+s.lb > 0 ? `+${fmtNum(s.lb, 1)} × ` : '') + (s.reps || 0);
   return `${fmtNum(s.lb, 1)} × ${s.reps || 0}`;
 }
 function fmtSetLong(t, s) {
+  if (isBurn(s)) return 'Burn set';
   if (t === 'time') return fmtClock(+s.sec);
   if (t === 'cardio') return fmtClock(+s.sec) + (+s.lvl > 0 ? ` at level ${fmtNum(s.lvl, 1)}` : '');
   if (t === 'bodyweight') return (+s.lb > 0 ? `+${fmtNum(s.lb, 1)} lb × ${s.reps}` : `${s.reps} reps`);
@@ -742,18 +746,11 @@ function discardWorkout(w) {
 }
 /**
  * Value to suggest for set j: same set last session, else last set last session, else the set above.
- * Burn sets: the same burn set last time, else about 70% of the weight above (rounded to 5 lb).
+ * Burn sets have no numbers, so no suggestion.
  */
 function hintFor(en, j, prev, wid) {
   const k = kindIndex(en, j);
-  if (isBurn(en.sets[j])) {
-    const last = lastSession(en.exId, wid, true) || [];
-    if (last[k]) return last[k];
-    if (j < 1) return {};
-    const a = en.sets[j - 1], ah = hintFor(en, j - 1, prev, wid);
-    const lb = +(a.lb !== '' && a.lb != null ? a.lb : ah.lb) || 0;
-    return { lb: lb > 0 ? Math.max(5, Math.round(lb * 0.7 / 5) * 5) : '', reps: '', sec: '' };
-  }
+  if (isBurn(en.sets[j])) return {};
   const p = prev[k] || prev[prev.length - 1];
   if (p) return p;
   for (let i = j - 1; i >= 0; i--) {
@@ -854,6 +851,13 @@ function setRow(t, en, s, j, prev, targets, wid) {
   const p = (burn ? (lastSession(en.exId, wid, true) || []) : prev)[kindIndex(en, j)];
   const missing = s.done && setMissing(t, s);
   let inputs;
+  if (burn) {
+    return `<div class="set-grid set t-${t} burn ${s.done ? 'done' : ''}" data-set="${s.id}">
+    <span class="set-no" aria-label="Burn set">${setLabel(en, j)}</span>
+    <span class="burn-fill">Burn set</span>
+    <button class="check" data-act="toggle-set" aria-label="${s.done ? 'Undo burn set' : 'Complete burn set'}">${icon('check', 18)}</button>
+  </div>`;
+  }
   if (t === 'cardio') {
     inputs = setCell('sec', s.sec !== '' && s.sec != null ? fmtClock(s.sec) : '', h.sec ? fmtClock(h.sec) : '5:00', missing, 'Time')
       + setCell('lvl', num(s.lvl), num(h.lvl), false, 'Level');
@@ -888,7 +892,7 @@ function viewWorkoutDetail(id, opts = {}) {
       const t = exType(en.exId);
       return `<div class="card d-entry"><button class="d-entry-name" data-act="open" data-screen="exercise" data-id="${en.exId}">${esc(exName(en.exId))}</button>
         ${(() => { const d = { ...en, sets: en.sets.filter(s => s.done) };
-          return d.sets.map((s, i) => `<div class="d-set"><span class="n${isBurn(s) ? ' burn-text' : ''}">${setLabel(d, i)}</span><span>${fmtSetLong(t, s)}</span>${s.pr ? '<span class="badge">PR</span>' : ''}${isBurn(s) ? '<span class="badge burn">BURN</span>' : ''}</div>`).join(''); })()}</div>`;
+          return d.sets.map((s, i) => `<div class="d-set"><span class="n${isBurn(s) ? ' burn-text' : ''}">${setLabel(d, i)}</span><span>${fmtSetLong(t, s)}</span>${s.pr ? '<span class="badge">PR</span>' : ''}</div>`).join(''); })()}</div>`;
     }).join('')}
     <div class="stack">
       <button class="btn block" data-act="save-as-routine" data-id="${w.id}">Save as routine</button>
@@ -1054,7 +1058,7 @@ function viewExercise(id, opts = {}) {
     ${sess.length ? `<div class="section-head"><h2>History</h2></div><div class="card list">${sess.slice().reverse().slice(0, 30).map(s => `
       <button class="row-item" data-act="open" data-screen="workout" data-id="${s.w.id}"><div style="min-width:0">
         <div class="small muted">${dateLabel(s.at)}</div>
-        <div class="clamp">${s.all.map(z => (isBurn(z) ? '<span class="burn-text">B</span> ' : '') + fmtSetShort(t, z) + (z.pr ? ' ★' : '')).join(' · ')}</div></div>${icon('chev', 18)}</button>`).join('')}</div>` : ''}`;
+        <div class="clamp">${s.all.map(z => isBurn(z) ? '<span class="burn-text">Burn</span>' : fmtSetShort(t, z) + (z.pr ? ' ★' : '')).join(' · ')}</div></div>${icon('chev', 18)}</button>`).join('')}</div>` : ''}`;
 }
 
 let exDraft = null;
@@ -1527,7 +1531,7 @@ const ACTIONS = {
     // the set is still checked and rest starts. The numbers can be filled in during rest.
     const t = exType(en.exId);
     const h = hintFor(en, j, targetsFor(en.exId, w.id), w.id);
-    if (t === 'time' || t === 'cardio') {
+    if (isBurn(s)) { /* no numbers to fill in */ } else if (t === 'time' || t === 'cardio') {
       if (s.sec === '' || s.sec == null) s.sec = h.sec ?? '';
       if (t === 'cardio' && (s.lvl === '' || s.lvl == null)) s.lvl = h.lvl ?? '';
     } else {
@@ -1967,7 +1971,7 @@ const TOUR_STEPS = [
   { target: '.entry .set .check', title: 'Tap ✓ when you finish a set', text: 'One tap logs the set with those numbers. No typing needed if you hit the target.', before: tourActive },
   { target: '#rest', title: 'Rest timer starts by itself', text: 'Tapping ✓ starts your rest countdown. Use <b>−15 / +15</b> to adjust, or <b>Skip</b>. With lock-screen alerts on, your phone <b>buzzes when rest is over</b>, even locked in your pocket.', before: tourSetDone },
   { target: '.sheet-panel', keepSheet: true, title: 'Did something different?', text: 'Tap any number to fix it with big <b>+ / −</b> buttons. You can do this during your rest, and the timer keeps running.', before: () => { const w = tourSetDone(); openSetSheet(w.entries[0].id, w.entries[0].sets[0].id, 'lb'); } },
-  { target: '.entry .burn-btn', title: 'Burn sets', text: 'Finish an exercise with a <b>drop set</b>: tap <b>Burn set</b>, strip some weight and go to failure. It shows as <b>B</b>, counts toward your volume, and is kept out of suggestions and records.', before: tourActive },
+  { target: '.entry .burn-btn', title: 'Burn sets', text: 'Finish an exercise with a <b>drop set</b>: tap <b>Burn set</b>, strip some weight, go to failure, then tap ✓. No numbers needed: it just marks that you did one, and stays out of suggestions and records.', before: tourActive },
   { target: '.entry .chip', title: 'Rest time per exercise', text: 'Each exercise remembers its own rest time, like 3 minutes for bench and 1 minute for curls. Tap to change it.', before: tourActive },
   { target: '[data-act="finish"]', title: 'Finish', text: 'When you’re done, tap <b>Finish</b> for a summary of your sets, total weight lifted, and any new personal records.', before: tourActive },
   { target: '.card.hist', title: 'History', text: 'Every workout and run is saved here, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
