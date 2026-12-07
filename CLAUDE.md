@@ -34,14 +34,14 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.14.0)
+## Features (current: v1.14.1)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
 purpose: the phone stays locked in a pocket); double-progression suggestions ("add a rep" / "add
 weight", per-exercise rep range + weight jump); PRs; goals; strength charts; workout length;
 consistency heatmap; body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
-burn (drop) sets as a plain marker; ~330 built-in exercises; Food tab (daily calories + protein, "My foods"
+burn (drop) sets as a plain marker; ~330 built-in exercises; Nutrition tab (internal key `food`; daily calories + protein, "My foods"
 one-tap list, quick add, targets from Mifflin-St Jeor + latest body weight, profile in `settings.food`,
 collections `foods` and `meals`); cloud sync; backup export/import; in-app updates;
 guided tour with sample data (Settings → Take the tour).

@@ -6,7 +6,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.14.0'; // keep in step with version.json when publishing
+const VERSION = '1.14.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -440,7 +440,7 @@ function render(top = false) {
 }
 
 function renderTabbar() {
-  const tabs = [['workout', 'Workout', 'dumbbell'], ['history', 'History', 'history'], ['progress', 'Progress', 'chart'], ['food', 'Food', 'food'], ['settings', 'Settings', 'sliders']];
+  const tabs = [['workout', 'Workout', 'dumbbell'], ['history', 'History', 'history'], ['progress', 'Progress', 'chart'], ['food', 'Nutrition', 'food'], ['settings', 'Settings', 'sliders']];
   const live = !!activeWorkout();
   tabbar.innerHTML = tabs.map(([k, label, ic]) =>
     `<button class="tab ${nav.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${icon(ic)}<span>${label}</span>${k === 'workout' && live ? '<i class="live"></i>' : ''}</button>`
@@ -1393,7 +1393,7 @@ function viewFood() {
   const kcal = list.reduce((n, m) => n + mealKcal(m), 0);
   const protein = list.reduce((n, m) => n + mealProtein(m), 0);
   const tg = foodTargets();
-  return `<header class="top"><h1>Food</h1><button class="btn ghost sm" data-act="open" data-screen="food-targets">Targets</button></header>
+  return `<header class="top"><h1>Nutrition</h1><button class="btn ghost sm" data-act="open" data-screen="food-targets">Targets</button></header>
     <div class="day-nav">
       <button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Previous day">${icon('back', 20)}</button>
       <button class="day-label" data-act="food-today">${dateLabel(day)}${day !== today ? ' <small>· back to today</small>' : ''}</button>
@@ -1541,7 +1541,7 @@ function viewFoods() {
     ${foods.length ? `<div class="card list">${foods.map(f => `
       <button class="row-item" data-act="food-form" data-mode="edit" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span>
         <span class="meta">${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g ${icon('chev', 18)}</span></button>`).join('')}</div>`
-      : '<div class="empty">Save foods and meals you eat often, like “Protein shake” or “Chicken &amp; rice”. Then add them from the Food tab in one tap.</div>'}`;
+      : '<div class="empty">Save foods and meals you eat often, like “Protein shake” or “Chicken &amp; rice”. Then add them from the Nutrition tab in one tap.</div>'}`;
 }
 
 // --- targets ---
@@ -2415,7 +2415,7 @@ const TOUR_STEPS = [
   { target: () => sectionCard('Workout length'), title: 'Workout length', text: 'How long your sessions take: average, longest, and your total time this month.', before: () => go('progress') },
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
-  { target: '.food-sum', title: 'Food', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
+  { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.food-add', title: 'Add food in one tap', text: 'Save foods you eat often under <b>My foods</b> and add them in one tap, or use <b>Quick add</b> for anything else. Tap a logged food to change servings or delete it.', before: () => { foodDay = null; go('food'); } },
   { target: () => document.querySelector('[data-bind="push"]')?.closest('.row-item'), title: 'Lock-screen alerts', text: 'Turn this on and your phone buzzes when rest is over, even when it’s locked or on silent.', before: () => go('settings') },
   { target: '#sync-card', title: 'Cloud sync', text: 'Sign in and your workouts sync between your phone and computer. Everything works offline too and catches up when you’re back online.', before: () => go('settings') },
