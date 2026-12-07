@@ -323,6 +323,10 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 /* detail */
 .banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); font-weight: 600; margin: 4px 0 14px; }
 .detail-title { margin: 2px 2px 12px; }
+.title-edit { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); max-width: 100%; text-align: left; }
+.title-edit h2 { min-width: 0; }
+.title-edit:active { opacity: .7; }
+.day-chips { margin-top: 8px; }
 .detail-title h2 { font-size: 24px; text-transform: none; letter-spacing: -.02em; color: var(--text); font-weight: 700; margin-bottom: 2px; }
 .d-entry { padding: 12px 14px 8px; }
 .d-entry-name { display: block; text-align: left; font-weight: 600; color: var(--accent); margin-bottom: 4px; }

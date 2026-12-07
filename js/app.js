@@ -6,7 +6,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.12.0'; // keep in step with version.json when publishing
+const VERSION = '1.13.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -557,9 +557,9 @@ function closeSheet() {
   if (s && s.kind === 'confirm') s.res(false);
   if (s && s.onClose) s.onClose();
 }
-function confirmBox(title, msg, ok = 'OK', danger = false, cancel = 'Cancel') {
+function confirmBox(title, msg, ok = 'OK', danger = false, cancel = 'Cancel', extra = '') {
   return new Promise(res => {
-    openSheet(`<div class="sheet-pad"><h3>${esc(title)}</h3>${msg ? `<p class="muted">${esc(msg)}</p>` : ''}
+    openSheet(`<div class="sheet-pad"><h3>${esc(title)}</h3>${msg ? `<p class="muted">${esc(msg)}</p>` : ''}${extra}
       <div class="row gap" style="margin-top:18px"><button class="btn block" data-act="close-sheet">${esc(cancel)}</button>
       <button class="btn block ${danger ? 'danger' : 'primary'}" data-act="confirm-yes">${esc(ok)}</button></div></div>`, { kind: 'confirm', res });
   });
@@ -725,6 +725,44 @@ function defaultWorkoutName() {
   const h = new Date().getHours();
   return h < 12 ? 'Morning workout' : h < 17 ? 'Afternoon workout' : 'Evening workout';
 }
+// Workout "day" names. A freestyle workout is named from its exercises when you finish
+// (chest/shoulders = Push, back = Pull, legs = Legs, a mix = Upper or Full body); tap a chip to change it.
+const DAYS = ['Push', 'Pull', 'Legs', 'Upper', 'Lower', 'Full body', 'Arms', 'Cardio'];
+const TIME_NAME = /^(morning|afternoon|evening) workout$/i;
+function guessDay(entries) {
+  const c = { push: 0, pull: 0, legs: 0, arms: 0, cardio: 0 };
+  for (const en of entries) {
+    const e = ex(en.exId), n = en.sets.length;
+    if (!e || !n) continue;
+    if (e.type === 'cardio') c.cardio += n;
+    else if (e.group === 'Chest' || e.group === 'Shoulders') c.push += n;
+    else if (e.group === 'Back') c.pull += n;
+    else if (e.group === 'Legs') c.legs += n;
+    else if (e.group === 'Arms') c.arms += n;
+  }
+  const main = c.push + c.pull + c.legs;
+  if (!main) return c.arms ? 'Arms' : c.cardio ? 'Cardio' : null;
+  if (c.legs / main >= 0.7) return 'Legs';
+  if (c.push / main >= 0.7) return 'Push';
+  if (c.pull / main >= 0.7) return 'Pull';
+  if (c.legs / main <= 0.2) return 'Upper';
+  return 'Full body';
+}
+/** The day chip to preselect: the current name if it's a day, a guess if it's still the time-of-day name. */
+const dayFor = (name, entries) => DAYS.includes(name) ? name : TIME_NAME.test(name || '') ? guessDay(entries) : null;
+const dayChips = (sel, act, id = '') => `<div class="chips day-chips">${DAYS.map(d =>
+  `<button class="chip ${d === sel ? 'on' : ''}" data-act="${act}" data-day="${d}"${id ? ` data-id="${id}"` : ''}>${d}</button>`).join('')}</div>`;
+/** Rename finished workouts still called "Morning/Afternoon/Evening workout" from their exercises. */
+function nameOldWorkouts() {
+  if (S.isDemo()) return;
+  for (const w of finished()) {
+    if (!TIME_NAME.test(w.name || '')) continue;
+    const d = guessDay(w.entries);
+    if (d) { w.name = d; S.put('workouts', w); }
+  }
+}
+let finishDay = null;
+
 function makeEntry(exId, count) {
   const last = lastSession(exId);
   const n = count || (last ? last.length : exType(exId) === 'cardio' ? 1 : 3);
@@ -882,7 +920,7 @@ function viewWorkoutDetail(id, opts = {}) {
   const st = wStats(w);
   return `${topBar('')}
     ${opts.summary ? `<div class="banner">${icon('check')} Workout saved${st.prs ? ` · ${st.prs} new PR${st.prs > 1 ? 's' : ''}` : ''}</div>` : ''}
-    <div class="detail-title"><h2>${esc(w.name)}</h2><div class="muted">${dateLabel(w.startedAt)} · ${timeOfDay(w.startedAt)}</div></div>
+    <div class="detail-title"><button class="title-edit" data-act="edit-day" data-id="${w.id}" aria-label="Change workout type"><h2>${esc(w.name)}</h2>${icon('pencil', 16)}</button><div class="muted">${dateLabel(w.startedAt)} · ${timeOfDay(w.startedAt)}</div></div>
     <div class="stats3">
       <button class="stat stat-edit" data-act="edit-time" data-id="${w.id}" aria-label="Edit workout time"><b>${fmtDur(st.dur)}</b><span>duration ${icon('pencil', 11)}</span></button>
       <div class="stat"><b>${st.sets}</b><span>sets</span></div>
@@ -1620,8 +1658,12 @@ const ACTIONS = {
     const notes = [];
     if (undone) notes.push(`${undone} unchecked set${undone > 1 ? 's' : ''}`);
     if (blank) notes.push(`${blank} checked set${blank > 1 ? 's' : ''} with no numbers (go back to fill ${blank > 1 ? 'them' : 'it'} in)`);
-    if (!(await confirmBox('Finish workout?', notes.length ? `${notes.join(' and ')} will be left out.` : '', 'Finish'))) return;
-    w.entries = w.entries.map(en => ({ ...en, sets: en.sets.filter(s => keep(en, s)) })).filter(en => en.sets.length);
+    const kept = w.entries.map(en => ({ ...en, sets: en.sets.filter(s => keep(en, s)) })).filter(en => en.sets.length);
+    finishDay = dayFor(w.name, kept);
+    if (!(await confirmBox('Finish workout?', notes.length ? `${notes.join(' and ')} will be left out.` : '', 'Finish', false, 'Cancel',
+      `<div class="ss-label" style="margin-top:14px">What kind of day?</div>${dayChips(finishDay, 'pick-day')}`))) return;
+    w.entries = kept;
+    if (finishDay) w.name = finishDay;
     // Forgot to tap Finish? If the last set was long ago, offer to end the workout there.
     const last = lastSetAt(w), idle = last ? Date.now() - last : 0;
     w.endedAt = idle > 45 * 60000 && await confirmBox('Forgot to finish?', `Your last set was at ${timeOfDay(last)}, ${fmtDur(idle / 1000)} ago. End the workout then instead of now?`, 'End at last set', false, 'End now')
@@ -1630,6 +1672,22 @@ const ACTIONS = {
     S.setMeta('activeWorkoutId', null);
     clearRest();
     open('workout', w.id, { summary: true });
+  },
+  'pick-day': el => {
+    finishDay = finishDay === el.dataset.day ? null : el.dataset.day;
+    for (const b of sheetEl.querySelectorAll('.day-chips .chip')) b.classList.toggle('on', b.dataset.day === finishDay);
+  },
+  'edit-day': el => {
+    const w = S.get('workouts', el.dataset.id);
+    if (!w) return;
+    openSheet(`<div class="sheet-pad"><h3>What kind of day?</h3>${dayChips(DAYS.includes(w.name) ? w.name : null, 'set-day', w.id)}
+      <button class="btn block" style="margin-top:18px" data-act="close-sheet">Cancel</button></div>`, { kind: 'day' });
+  },
+  'set-day': el => {
+    const w = S.get('workouts', el.dataset.id);
+    if (!w) return;
+    w.name = el.dataset.day; S.put('workouts', w);
+    closeSheet(); render();
   },
   discard: async () => {
     const w = activeWorkout();
@@ -1963,7 +2021,7 @@ const firstSet = () => document.querySelector('.entry .set');
 const TOUR_STEPS = [
   { title: 'Welcome to Gym Log', text: 'This quick tour shows everything the app can do. It uses <b>sample workouts</b>, so nothing you see here is saved, and your real data comes back when the tour ends.', before: tourHome },
   { target: '.stats3', title: 'Your week at a glance', text: 'How many times you trained this week, how many weeks in a row you’ve kept it up, and your total sessions.', before: tourHome },
-  { target: '[data-act="start"]:not([data-routine])', title: 'Start a workout', text: 'Start from scratch and add exercises as you go. There are 40 common lifts built in, and you can add your own.', before: tourHome },
+  { target: '[data-act="start"]:not([data-routine])', title: 'Start a workout', text: 'Start from scratch and add exercises as you go. Over 300 exercises are built in, and you can add your own.', before: tourHome },
   { target: '[data-act="open"][data-screen="run"]', title: 'Log a run', text: 'Use the stopwatch or type in your time and distance. The app works out your pace.', before: tourHome },
   { target: '.card.routine', title: 'Routines', text: 'Save your usual workouts, like <b>Push Day</b>. Tap <b>Start</b> and every exercise is ready to go, with your weights from last time.', before: tourHome },
   { target: '.entry .sug', title: 'It tells you what to lift', text: 'Based on last time, the app suggests your next step: <b>add a rep</b>, or once you hit the top of your rep range, <b>add weight</b>. (The tour just started Push Day for you.)', before: tourActive },
@@ -1977,6 +2035,7 @@ const TOUR_STEPS = [
   { target: '.card.hist', title: 'History', text: 'Every workout and run is saved here, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
   { target: '.next-card', title: 'Cardio finishers', text: 'Machines like the <b>StairMaster</b> log <b>time and level</b>. Each session the app nudges you a minute longer, then up a level once you hit your top time.', before: () => { tourHome(); go('progress'); open('exercise', 'ex_stairmaster'); } },
   { target: '.stat-edit', title: 'Forgot to tap Finish?', text: 'Tap the <b>duration</b> of any past workout to fix its start time and length, or end it at your last set in one tap.', before: () => { tourHome(); go('history'); open('workout', finished()[0].id); } },
+  { target: '.title-edit', title: 'Push, pull or legs?', text: 'When you finish, the app names the workout from what you did: <b>Push</b>, <b>Pull</b>, <b>Legs</b>, <b>Upper</b> or <b>Full body</b>. Tap a chip to change it, or tap the name of any past workout.', before: () => { tourHome(); go('history'); open('workout', finished()[0].id); } },
   { target: '.card.goal', title: 'Goals', text: 'Set targets like <b>Bench 185 lb</b>, a body weight, a run distance or workouts per week, and watch the bar fill up.', before: () => { tourHome(); go('progress'); } },
   { target: () => document.querySelector('.heatmap')?.closest('.card'), title: 'Consistency', text: 'Each square is a day. Green means you trained. It’s an easy way to see your streaks.', before: () => go('progress') },
   { target: '.pr-row', title: 'Strength & records', text: 'Your best set and estimated one-rep max for every exercise, with a mini trend line. Tap one for the full chart.', before: () => go('progress') },
@@ -2008,8 +2067,9 @@ function startTutorial() {
 }
 
 // ---------- go ----------
+nameOldWorkouts();
 render();
-Sync.init({ onRemote: () => safeRender(), onStatus: () => updateSyncCard() });
+Sync.init({ onRemote: () => { nameOldWorkouts(); safeRender(); }, onStatus: () => updateSyncCard() });
 
 // Look for app updates shortly after launch and whenever the app comes back to the foreground.
 setTimeout(() => checkForUpdate(), 1500);
