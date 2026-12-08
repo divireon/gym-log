@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.15.1'; // keep in step with version.json when publishing
+const VERSION = '1.15.2'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -53,7 +53,8 @@ function fmtDur(sec) {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad(m % 60)}m`;
 }
 const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
-function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); }
+// Weeks run Sunday–Saturday (heatmap columns, "this week", week streak, weekly goals).
+function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - d.getDay()); return d.getTime(); }
 function shiftDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }
 const isoDate = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 function fromIso(v) { const [y, m, d] = String(v).split('-').map(Number); return y ? new Date(y, m - 1, d, 12).getTime() : null; }
@@ -1207,7 +1208,7 @@ function heatmap() {
     const n = days.get(k) || 0;
     cells += `<i class="hm l${Math.min(n, 2)}${k === today ? ' today' : ''}${k > today ? ' future' : ''}" title="${new Date(k).toDateString()}${n ? ` · ${n} session${n > 1 ? 's' : ''}` : ''}"></i>`;
   }
-  return `<div class="heatmap">${cells}</div><div class="hm-legend"><span>${new Date(first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><span>Mon–Sun columns</span><span>Today</span></div>`;
+  return `<div class="heatmap">${cells}</div><div class="hm-legend"><span>${new Date(first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><span>Sun–Sat columns</span><span>Today</span></div>`;
 }
 
 function viewProgress() {
