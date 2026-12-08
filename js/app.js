@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.23.0'; // keep in step with version.json when publishing
+const VERSION = '1.23.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -459,7 +459,7 @@ function render(top = false) {
 }
 
 function renderTabbar() {
-  const tabs = [['workout', 'Workout', 'dumbbell'], ['food', 'Nutrition', 'food'], ['history', 'History', 'history'], ['progress', 'Progress', 'chart'], ['settings', 'Settings', 'sliders']];
+  const tabs = [['workout', 'Workout', 'dumbbell'], ['food', 'Nutrition', 'food'], ['progress', 'Progress', 'chart'], ['history', 'History', 'history'], ['settings', 'Settings', 'sliders']];
   const live = !!activeWorkout();
   tabbar.innerHTML = tabs.map(([k, label, ic]) =>
     `<button class="tab ${nav.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${icon(ic)}<span>${label}</span>${k === 'workout' && live ? '<i class="live"></i>' : ''}</button>`
@@ -2831,8 +2831,8 @@ const TOUR_STEPS = [
   { target: '#rest', title: 'Rest timer starts by itself', text: 'Logging a set starts your rest. Turn on <b>lock-screen alerts</b> in Settings and your phone buzzes when it’s over.', before: tourSetDone },
   { target: '[data-act="finish"]', title: 'Finish', text: 'Tap <b>Finish</b> when you’re done to save the workout and see any new records.', before: tourActive },
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories, protein and water</b> each day. Tap <b>Add food</b> to search everyday foods or save your own.', before: () => { foodDay = null; go('food'); } },
-  { target: '.card.hist', title: 'History', text: 'Every workout and run, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
   { target: '.card.goal', title: 'Progress', text: 'Goals, your weekly streak, strength records, runs and body weight. Tap <b>Edit sections</b> at the bottom to reorder or hide them.', before: () => { tourHome(); go('progress'); } },
+  { target: '.card.hist', title: 'History', text: 'Every workout and run, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
   { target: '#sync-card', title: 'Sync', text: 'Sign in to keep your phone and computer in sync. The app also works offline.', before: () => go('settings') },
   { title: 'That’s it!', text: 'Tap <b>Done</b> to get back to your own data. You can replay this from <b>Settings</b>.', before: () => go('settings') },
 ];
