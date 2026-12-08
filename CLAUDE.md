@@ -21,7 +21,7 @@ Units: lb and miles.
   newer `updatedAt` wins; a DB trigger refuses older copies). Skips while in demo mode.
 - `js/push.js` + push handler in `sw.js` — lock-screen "Rest over" Web Push alerts.
 - `js/seed.js` (built-in exercises, fixed ids `ex_<slug>`), `js/charts.js` (SVG charts),
-  `js/demo.js` (tutorial sample data), `js/tour.js` (spotlight tour engine; steps are `TOUR_STEPS` in app.js).
+  `js/demo.js` (tutorial sample data), `js/foods-db.js` (~210 everyday foods per 100 g with common units, ids `db_<slug>`), `js/tour.js` (spotlight tour engine; steps are `TOUR_STEPS` in app.js).
 - `js/config.js` — Supabase URL, publishable key, VAPID public key (all public by design).
 - `sw.js` — offline cache (stale-while-revalidate, always fetches fresh with no-cache/reload).
 - `version.json` — read live by the app's update check ("Update available" banner).
@@ -34,7 +34,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.14.1)
+## Features (current: v1.15.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -42,7 +42,7 @@ purpose: the phone stays locked in a pocket); double-progression suggestions ("a
 weight", per-exercise rep range + weight jump); PRs; goals; strength charts; workout length;
 consistency heatmap; body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
 burn (drop) sets as a plain marker; ~330 built-in exercises; Nutrition tab (internal key `food`; daily calories + protein, "My foods"
-one-tap list, quick add, targets from Mifflin-St Jeor + latest body weight, profile in `settings.food`,
+one-tap list, built-in everyday foods with amount + unit (meals carry `dbId`/`qty`/`unit`; recents re-add the last amount), quick add, targets from Mifflin-St Jeor + latest body weight, profile in `settings.food`,
 collections `foods` and `meals`); cloud sync; backup export/import; in-app updates;
 guided tour with sample data (Settings → Take the tour).
 

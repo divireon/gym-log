@@ -1,12 +1,13 @@
 import * as S from './store.js';
 import { SEED_EXERCISES } from './seed.js';
+import { FOOD_DB, FOOD_BY_ID } from './foods-db.js';
 import { lineChart, sparkline } from './charts.js';
 import * as Sync from './sync.js';
 import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.14.1'; // keep in step with version.json when publishing
+const VERSION = '1.15.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1410,7 +1411,7 @@ function viewFood() {
       <button class="btn ghost sm" data-act="open" data-screen="foods">My foods</button></div>
     ${list.length ? `<div class="card list">${list.map(m => `
       <button class="row-item food-row" data-act="food-entry" data-id="${m.id}">
-        <span style="min-width:0"><span class="clamp block">${esc(m.name)}${(+m.qty || 1) !== 1 ? ` <span class="muted">× ${fmtQty(m.qty)}</span>` : ''}</span>
+        <span style="min-width:0"><span class="clamp block">${esc(m.name)}${m.unit ? ` <span class="muted">· ${esc(fmtAmount(m.qty, m.unit))}</span>` : (+m.qty || 1) !== 1 ? ` <span class="muted">× ${fmtQty(m.qty)}</span>` : ''}</span>
           <small class="faint">${timeOfDay(m.at)}</small></span>
         <span class="meta"><b class="text">${fmtNum(mealKcal(m))}</b>&nbsp;kcal · ${fmtNum(mealProtein(m))} g</span></button>`).join('')}</div>`
       : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}`;
@@ -1418,7 +1419,7 @@ function viewFood() {
 
 // --- add food: my foods list + quick add ---
 function openFoodAdd() {
-  openSheet(`<div class="sheet-head"><input id="food-q" class="input" placeholder="Search my foods" autocomplete="off" enterkeyhint="search">
+  openSheet(`<div class="sheet-head"><input id="food-q" class="input" placeholder="Search foods (milk, eggs, rice…)" autocomplete="off" enterkeyhint="search">
     <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
     <div class="food-add-btns"><button class="btn sm" data-act="food-form" data-mode="quick">${icon('plus', 16)} Quick add</button>
       <button class="btn sm" data-act="food-form" data-mode="new">${icon('plus', 16)} New food</button></div>
@@ -1429,22 +1430,116 @@ function renderFoodList(q) {
   const list = document.getElementById('food-list');
   if (!list) return;
   const qq = q.trim().toLowerCase();
-  const foods = S.all('foods').filter(f => !qq || f.name.toLowerCase().includes(qq))
-    .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0) || a.name.localeCompare(b.name));
+  const saved = S.all('foods');
   let h = '';
-  if (qq && !foods.some(f => f.name.toLowerCase() === qq)) {
-    h += `<button class="pick-item create" data-act="food-form" data-mode="new" data-name="${esc(q.trim())}">${icon('plus', 18)}<span>Create “${esc(q.trim())}”</span></button>`;
+  const savedRow = f => `<button class="pick-item" data-act="food-pick" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g</small></button>`;
+  const dbRow = f => { const u = f.unitOrder[0], g = f.units[u];
+    return `<button class="pick-item" data-act="food-db" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal * g / 100)} kcal · ${fmtNum(f.protein * g / 100, 1)} g / ${esc(fmtAmount(1, u))}</small></button>`; };
+  if (!qq) {
+    const recent = recentFoods();
+    if (recent.length) h += '<div class="pick-group">Recent · one tap adds</div>' + recent.map(r => r.food ? savedRow(r.food)
+      : `<button class="pick-item" data-act="food-recent" data-id="${r.meal.id}"><span class="clamp">${esc(r.meal.name)} <span class="muted">· ${esc(fmtAmount(r.meal.qty, r.meal.unit))}</span></span><small>${fmtNum(mealKcal(r.meal))} kcal · ${fmtNum(mealProtein(r.meal), 1)} g</small></button>`).join('');
+    const shown = new Set(recent.filter(r => r.food).map(r => r.food.id));
+    const rest = saved.filter(f => !shown.has(f.id)).sort((a, b) => a.name.localeCompare(b.name));
+    if (rest.length) h += '<div class="pick-group">My foods</div>' + rest.map(savedRow).join('');
+    h += `<p class="muted small" style="padding:14px 10px;line-height:1.5">Search ${FOOD_DB.length} everyday foods like milk, eggs, banana or rice, or anything you saved.</p>`;
+  } else {
+    const words = qq.split(/\s+/).filter(Boolean);
+    const hit = text => { const t = text.toLowerCase(); return words.every(w => t.includes(w) || (w.length > 3 && /s$/.test(w) && t.includes(w.replace(/e?s$/, '')))); };
+    const mine = saved.filter(f => hit(f.name)).sort((a, b) => a.name.localeCompare(b.name));
+    // exact name, then the whole phrase as words in the name, then the rest; the list's own order breaks ties (stable sort)
+    const re = new RegExp('(^|[^a-z])' + qq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z])');
+    const rank = f => { const n = f.name.toLowerCase(); return n === qq ? 0 : re.test(n) ? 1 : 2; };
+    const db = FOOD_DB.filter(f => hit(f.words)).sort((a, b) => rank(a) - rank(b)).slice(0, 40);
+    if (mine.length) h += '<div class="pick-group">My foods</div>' + mine.map(savedRow).join('');
+    if (db.length) h += '<div class="pick-group">Everyday foods</div>' + db.map(dbRow).join('');
+    if (!saved.some(f => f.name.toLowerCase() === qq)) {
+      h += `<button class="pick-item create" data-act="food-form" data-mode="new" data-name="${esc(q.trim())}">${icon('plus', 18)}<span>Create “${esc(q.trim())}”</span></button>`;
+    }
   }
-  if (foods.length) h += `<div class="pick-group">${qq ? 'My foods' : 'Recent'}</div>` + foods.map(f =>
-    `<button class="pick-item" data-act="food-pick" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g</small></button>`).join('');
-  if (!S.all('foods').length) h += '<p class="muted" style="padding:16px;line-height:1.5">Save the foods and meals you eat often with <b>New food</b>. After that they’re one tap away here.</p>';
-  else if (!foods.length && !qq) h += '<p class="muted" style="padding:16px">No foods yet.</p>';
   list.innerHTML = h;
   list.scrollTop = 0;
+}
+/** The latest distinct foods eaten (saved foods and everyday foods with their last amount). */
+function recentFoods(n = 12) {
+  const out = [], seen = new Set();
+  for (const m of S.all('meals').sort((a, b) => b.at - a.at)) {
+    const key = m.dbId ? 'db:' + m.dbId : m.foodId ? 'f:' + m.foodId : null;
+    if (!key || seen.has(key)) continue;
+    if (m.dbId && !FOOD_BY_ID[m.dbId]) continue;
+    const food = m.foodId ? S.get('foods', m.foodId) : null;
+    if (m.foodId && (!food || food.deleted)) continue;
+    seen.add(key);
+    out.push({ meal: m, food });
+    if (out.length >= n) break;
+  }
+  return out;
 }
 function addMeal(name, kcal1, protein1, foodId = null) {
   S.put('meals', { at: foodStamp(), name, qty: 1, kcal1, protein1, foodId });
   if (foodId) { const f = S.get('foods', foodId); if (f) S.put('foods', { ...f, lastUsed: Date.now(), uses: (f.uses || 0) + 1 }); }
+}
+
+// --- everyday foods: amount + unit ---
+const NO_PLURAL = new Set(['g', 'oz', 'fl', 'tbsp', 'tsp', 'medium', 'small', 'large', 'half', 'shrimp']);
+function plural(w) {
+  if (NO_PLURAL.has(w)) return w;
+  if (/[^aeiou]y$/.test(w)) return w.slice(0, -1) + 'ies';
+  if (/(s|sh|ch|x)$/.test(w) || w === 'tomato' || w === 'potato') return w + 'es';
+  return w + 's';
+}
+/** "2 cups", "1 medium", "3 eggs", "0.5 cup sliced", "100 g" */
+function fmtAmount(q, unit) {
+  q = +q || 0;
+  const [first, ...rest] = String(unit).split(' ');
+  return `${fmtQty(q)} ${q === 1 || q < 1 ? unit : [plural(first), ...rest].join(' ')}`;
+}
+// +/− step per unit: measures in fractions, countable things (eggs, slices…) one at a time. Typing allows any amount.
+const unitStep = u => (u === 'g' ? 10 : u === 'oz' || u === 'fl oz' ? 1 : u === 'cup' || u.startsWith('cup ') ? 0.25
+  : ['tbsp', 'tsp', 'medium', 'small', 'large', 'half'].includes(u) ? 0.5 : 1);
+const dbPer = (f, unit) => ({ kcal1: Math.round(f.kcal * f.units[unit] * 100) / 10000, protein1: Math.round(f.protein * f.units[unit] * 100) / 10000 });
+/** The amount and unit last logged for an everyday food, else 1 of its first unit. */
+function lastAmount(dbId) {
+  const m = S.all('meals').filter(x => x.dbId === dbId).sort((a, b) => b.at - a.at)[0];
+  const f = FOOD_BY_ID[dbId];
+  return m && f.units[m.unit] ? { qty: +m.qty, unit: m.unit } : { qty: f.unitOrder[0] === 'g' ? 100 : 1, unit: f.unitOrder[0] };
+}
+function addDbMeal(dbId, qty, unit) {
+  const f = FOOD_BY_ID[dbId];
+  S.put('meals', { at: foodStamp(), name: f.name, qty, unit, dbId, ...dbPer(f, unit) });
+}
+/** Panel to pick an amount: for a new everyday food (dbId) or an already logged one (mealId). */
+function openAmountSheet({ dbId, mealId }) {
+  const m = mealId ? S.get('meals', mealId) : null;
+  const id = m ? m.dbId : dbId, f = FOOD_BY_ID[id];
+  if (!f) return;
+  const start = m ? { qty: +m.qty || 1, unit: f.units[m.unit] ? m.unit : f.unitOrder[0] } : lastAmount(id);
+  let timeVal = '';
+  if (m) { const d = new Date(m.at); timeVal = `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  openSheet(`<div class="sheet-head"><div class="bar-title clamp" style="flex:1">${esc(f.name)}</div>
+      <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
+    <div class="sheet-body sheet-pad">
+      <div class="ss-row" style="margin-bottom:12px">
+        <button class="ss-btn" data-act="amt-step" data-d="-1">−</button>
+        <input class="input fe-qty" inputmode="decimal" data-bind="amt-qty" value="${fmtQty(start.qty)}" aria-label="Amount">
+        <button class="ss-btn" data-act="amt-step" data-d="1">+</button>
+      </div>
+      <div class="chips unit-chips">${f.unitOrder.map(u => `<button class="chip ${u === start.unit ? 'on' : ''}" data-act="amt-unit" data-u="${esc(u)}">${esc(u)}</button>`).join('')}</div>
+      <p class="amt-total" id="amt-total"></p>
+      ${m ? `<label class="field"><span>Time</span><input class="input" type="time" data-bind="amt-time" value="${timeVal}"></label>` : ''}
+      <div class="stack">
+        <button class="btn primary big block" data-act="amt-save">${m ? 'Save' : `${icon('plus', 18)} Add to ${foodDayT() === startOfDay(Date.now()) ? 'today' : dateLabel(foodDayT())}`}</button>
+        ${m ? '<button class="btn ghost danger-text block" data-act="fe-delete">Delete</button>' : ''}
+      </div>
+      <p class="faint small" style="margin:6px 2px 0">Typical values; brands vary a little.</p>
+    </div>`, { kind: 'amount', dbId: id, mealId: m ? m.id : null, id: m ? m.id : null, qty: start.qty, unit: start.unit, time: timeVal }, 'top');
+  updateAmountTotal();
+}
+function updateAmountTotal() {
+  const st = sheetState, el = document.getElementById('amt-total');
+  if (!st || st.kind !== 'amount' || !el) return;
+  const f = FOOD_BY_ID[st.dbId], q = +st.qty || 0, p = dbPer(f, st.unit);
+  el.innerHTML = `<b>${fmtNum(q * p.kcal1)}</b> kcal · <b>${fmtNum(q * p.protein1, 1)}</b> g protein`;
 }
 
 // --- food form: quick add / new food / create / edit a saved food ---
@@ -1694,7 +1789,7 @@ function updateSyncCard() {
 // ---------- app updates ----------
 // version.json is always fetched live (the offline layer never caches it). If it names a newer
 // version than this code, show an "Update available" banner; tapping it downloads fresh files and reloads.
-const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/seed.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'manifest.webmanifest'];
+const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/seed.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'manifest.webmanifest'];
 let updateInfo = null;      // { version } when a newer version is published
 let updating = false;
 let lastUpdateCheck = 0;
@@ -1852,7 +1947,56 @@ const ACTIONS = {
     sheetState = null; closeSheet();
     if (await confirmBox('Delete this food?', 'It’s removed from My foods. Days you already logged keep it.', 'Delete', true)) { S.remove('foods', id); render(); }
   },
-  'food-entry': el => openMealSheet(el.dataset.id),
+  'food-entry': el => { const m = S.get('meals', el.dataset.id); if (m && m.dbId && FOOD_BY_ID[m.dbId]) openAmountSheet({ mealId: m.id }); else openMealSheet(el.dataset.id); },
+  'food-db': el => openAmountSheet({ dbId: el.dataset.id }),
+  'food-recent': el => {
+    const m = S.get('meals', el.dataset.id);
+    if (!m || !FOOD_BY_ID[m.dbId]) return;
+    addDbMeal(m.dbId, +m.qty, m.unit);
+    closeSheet(); render();
+    toast(`Added ${m.name} · ${fmtAmount(m.qty, m.unit)}`);
+  },
+  'amt-step': el => {
+    const st = sheetState;
+    if (!st || st.kind !== 'amount') return;
+    const step = unitStep(st.unit);
+    const q = Math.max(step, Math.round(((+st.qty || 0) + Number(el.dataset.d) * step) / step) * step);
+    st.qty = Math.round(q * 100) / 100;
+    const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = fmtQty(st.qty);
+    updateAmountTotal();
+  },
+  'amt-unit': el => {
+    const st = sheetState;
+    if (!st || st.kind !== 'amount' || st.unit === el.dataset.u) return;
+    const f = FOOD_BY_ID[st.dbId], u = el.dataset.u, step = unitStep(u);
+    // keep roughly the same amount of food when switching units
+    const grams = (+st.qty || 0) * f.units[st.unit];
+    st.qty = Math.max(step, Math.round(grams / f.units[u] / step) * step);
+    st.qty = Math.round(st.qty * 100) / 100;
+    st.unit = u;
+    for (const b of sheetEl.querySelectorAll('.unit-chips .chip')) b.classList.toggle('on', b.dataset.u === u);
+    const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = fmtQty(st.qty);
+    updateAmountTotal();
+  },
+  'amt-save': () => {
+    const st = sheetState;
+    if (!st || st.kind !== 'amount') return;
+    const q = +st.qty;
+    if (!(q > 0)) { toast('Enter an amount'); return; }
+    const f = FOOD_BY_ID[st.dbId];
+    if (st.mealId) {
+      const m = S.get('meals', st.mealId);
+      if (!m) return;
+      const at = new Date(m.at), [hh, mm] = String(st.time || '').split(':').map(Number);
+      if (hh >= 0 && mm >= 0) at.setHours(hh, mm, 0, 0);
+      S.put('meals', { ...m, qty: q, unit: st.unit, ...dbPer(f, st.unit), at: at.getTime() });
+      sheetState = null; closeSheet(); render();
+    } else {
+      addDbMeal(st.dbId, q, st.unit);
+      sheetState = null; closeSheet(); render();
+      toast(`Added ${f.name} · ${fmtAmount(q, st.unit)}`);
+    }
+  },
   'fe-step': el => {
     const st = sheetState;
     if (!st || st.kind !== 'meal') return;
@@ -1877,7 +2021,7 @@ const ACTIONS = {
   },
   'fe-delete': () => {
     const st = sheetState;
-    if (!st || st.kind !== 'meal') return;
+    if (!st || (st.kind !== 'meal' && st.kind !== 'amount') || !st.id) return;
     S.remove('meals', st.id);
     sheetState = null; closeSheet(); render();
     toast('Removed');
@@ -2283,6 +2427,8 @@ const BINDS = {
   'fe-qty': el => { if (sheetState && sheetState.kind === 'meal') { sheetState.draft.qty = el.value; updateMealTotal(); } },
   'fe-kcal1': el => { if (sheetState && sheetState.kind === 'meal') { sheetState.draft.kcal1 = el.value; updateMealTotal(); } },
   'fe-protein1': el => { if (sheetState && sheetState.kind === 'meal') { sheetState.draft.protein1 = el.value; updateMealTotal(); } },
+  'amt-qty': el => { if (sheetState && sheetState.kind === 'amount') { sheetState.qty = toNum(el.value) || 0; updateAmountTotal(); } },
+  'amt-time': el => { if (sheetState && sheetState.kind === 'amount') sheetState.time = el.value; },
   'fe-time': el => { if (sheetState && sheetState.kind === 'meal') sheetState.draft.time = el.value; },
   'fd-age': el => { foodDraft.age = el.value; updateFoodResult(); },
   'fd-ft': el => { foodDraft.ft = el.value; updateFoodResult(); },
@@ -2416,7 +2562,7 @@ const TOUR_STEPS = [
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
-  { target: '.food-add', title: 'Add food in one tap', text: 'Save foods you eat often under <b>My foods</b> and add them in one tap, or use <b>Quick add</b> for anything else. Tap a logged food to change servings or delete it.', before: () => { foodDay = null; go('food'); } },
+  { target: '.food-add', title: 'Add food in one tap', text: 'Search about 200 <b>everyday foods</b> (milk, eggs, banana, rice…) and pick the amount, like <b>2 cups</b> or <b>3 eggs</b>. Foods you had recently come back with the same amount in one tap. Save your own meals under <b>My foods</b>, or use <b>Quick add</b>.', before: () => { foodDay = null; go('food'); } },
   { target: () => document.querySelector('[data-bind="push"]')?.closest('.row-item'), title: 'Lock-screen alerts', text: 'Turn this on and your phone buzzes when rest is over, even when it’s locked or on silent.', before: () => go('settings') },
   { target: '#sync-card', title: 'Cloud sync', text: 'Sign in and your workouts sync between your phone and computer. Everything works offline too and catches up when you’re back online.', before: () => go('settings') },
   { title: 'That’s it!', text: 'Tap <b>Done</b> to leave the tour and get back to your own data. You can replay it any time from <b>Settings</b>.', before: () => go('settings') },

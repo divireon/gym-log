@@ -2,6 +2,7 @@
 // something to show. Built fresh in memory each time; never saved or synced.
 
 import { SEED_EXERCISES } from './seed.js';
+import { FOOD_BY_ID } from './foods-db.js';
 
 const DAY = 86400000;
 
@@ -100,6 +101,11 @@ export function buildDemo() {
   const bowl = food('Chicken & rice bowl', 620, 48); food('Greek yogurt', 150, 17);
   [[oats, 7, 30, 1], [shake, 10, 15, 1], [bowl, 13, 0, 1]].forEach(([f, h, m, qty]) => {
     const r = { id: id('meal'), at: at(0, h, m), name: f.name, qty, kcal1: f.kcal, protein1: f.protein, foodId: f.id, updatedAt: now };
+    db.meals[r.id] = r;
+  });
+  [['db_egg', 3, 'egg', 7, 25], ['db_whole_milk', 1, 'cup', 7, 26]].forEach(([dbId, qty, unit, h, m]) => {
+    const f = FOOD_BY_ID[dbId], g = f.units[unit];
+    const r = { id: id('meal'), at: at(0, h, m), name: f.name, qty, unit, dbId, kcal1: Math.round(f.kcal * g / 10) / 10, protein1: Math.round(f.protein * g / 10) / 10, updatedAt: now };
     db.meals[r.id] = r;
   });
 

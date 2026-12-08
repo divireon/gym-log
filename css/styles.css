@@ -478,3 +478,7 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .accent { color: var(--accent); }
 .warn { color: var(--gold); margin: 4px 0 0; line-height: 1.4; }
 .check-row { padding: 10px 2px; border-bottom: 0; }
+.unit-chips { margin-top: 0; }
+.unit-chips .chip { padding: 8px 12px; font-size: 14px; }
+.amt-total { text-align: center; font-size: 17px; color: var(--muted); margin: 16px 0 12px; }
+.amt-total b { color: var(--text); }
