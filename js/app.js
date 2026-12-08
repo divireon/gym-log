@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.21.0'; // keep in step with version.json when publishing
+const VERSION = '1.22.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1957,7 +1957,7 @@ function viewSettings() {
   return `<header class="top"><h1>Settings</h1></header>
     ${updateBanner()}
     <button class="card tour-cta" data-act="start-tour">${icon('play', 26)}
-      <span><b>Take the tour</b><small>Every feature in about 2 minutes, using sample workouts. Your own data isn’t touched.</small></span>${icon('chev', 18)}</button>
+      <span><b>Take the tour</b><small>The basics in about a minute, using sample workouts. Your own data isn’t touched.</small></span>${icon('chev', 18)}</button>
     <div class="section-head"><h2>Rest timer</h2></div>
     <div class="card list">
       <label class="row-item"><span>Default rest for new exercises</span>
@@ -1974,12 +1974,6 @@ function viewSettings() {
     <div class="card list">
       <button class="row-item" data-act="export"><span>Export backup file</span>${icon('chev', 18)}</button>
       <label class="row-item"><span>Import backup file</span>${icon('chev', 18)}<input type="file" accept="application/json,.json" data-bind="import" hidden></label>
-    </div>
-    <div class="section-head"><h2>Install on your phone</h2></div>
-    <div class="card pad muted small">
-      <b class="text">iPhone:</b> open this page in Safari, tap Share, then <i>Add to Home Screen</i>.<br>
-      <b class="text">Android:</b> open in Chrome, tap ⋮, then <i>Install app</i>.<br>
-      Once installed it opens full screen and works without signal.
     </div>
     <div class="section-head"><h2>App</h2></div>
     <div class="card list">
@@ -2001,8 +1995,7 @@ function pushRowsHTML() {
   else if (Push.permission() === 'denied') { blocked = true; note = 'Blocked. Turn on in iPhone Settings → Notifications → Gym Log.'; }
   else note = 'Buzzes your phone when rest ends, even when it’s locked or in silent mode. Needs a connection when you log the set.';
   return `<label class="row-item"><span>Lock screen alerts<small class="faint block">${note}</small></span>
-      <input type="checkbox" class="switch" data-bind="push" ${on ? 'checked' : ''} ${(blocked && !on) || pushBusy ? 'disabled' : ''}></label>
-    ${on ? `<button class="row-item" data-act="test-push"><span>Send a test alert<small class="faint block">Arrives in about 5 seconds. Lock your phone to see it.</small></span>${icon('chev', 18)}</button>` : ''}`;
+      <input type="checkbox" class="switch" data-bind="push" ${on ? 'checked' : ''} ${(blocked && !on) || pushBusy ? 'disabled' : ''}></label>`;
 }
 
 // ---------- sync UI ----------
@@ -2662,10 +2655,6 @@ const ACTIONS = {
   },
 
   // settings
-  'test-push': () => {
-    Push.scheduleAt(Date.now() + 5000, 'Test alert. This is what “rest over” looks like.');
-    toast('Test alert in 5 seconds. Lock your phone now.');
-  },
   export: () => {
     const blob = new Blob([JSON.stringify(S.exportAll(), null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -2831,46 +2820,20 @@ function tourHome() {
   clearRest();
   go('workout');
 }
-const sectionCard = title => {
-  const h = [...document.querySelectorAll('.section-head h2')].find(x => x.textContent.trim() === title);
-  let n = h && h.parentElement.nextElementSibling;
-  while (n && !n.classList.contains('card')) n = n.nextElementSibling;
-  return n;
-};
 const firstSet = () => document.querySelector('.entry .set');
 
 const TOUR_STEPS = [
-  { title: 'Welcome to Gym Log', text: 'This quick tour shows everything the app can do. It uses <b>sample workouts</b>, so nothing you see here is saved, and your real data comes back when the tour ends.', before: tourHome },
-  { target: '.stats3', title: 'Your week at a glance', text: 'How many times you trained this week, how many weeks in a row you’ve kept it up, and your total sessions.', before: tourHome },
-  { target: '[data-act="start"]:not([data-routine])', title: 'Start a workout', text: 'Start from scratch and add exercises as you go. Over 300 exercises are built in, and you can add your own.', before: tourHome },
-  { target: '[data-act="open"][data-screen="run"]', title: 'Log a run', text: 'Use the stopwatch or type in your time and distance. The app works out your pace.', before: tourHome },
-  { target: '.card.routine', title: 'Routines', text: 'Save your usual workouts, like <b>Push Day</b>. Tap <b>Start</b> and every exercise is ready to go, with your weights from last time.', before: tourHome },
-  { target: '.entry .sug', title: 'It tells you what to lift', text: 'Based on last time, the app suggests your next step: <b>add a rep</b>, or once you hit the top of your rep range, <b>add weight</b>. (The tour just started Push Day for you.)', before: tourActive },
-  { target: firstSet, title: 'Each row is a set', text: '<b>Last time</b> shows what you did before. The grey numbers are today’s targets, filled in for you.', before: tourActive },
-  { target: '.entry .set .check', title: 'Tap ✓ when you finish a set', text: 'One tap logs the set with those numbers. No typing needed if you hit the target.', before: tourActive },
-  { target: '#rest', title: 'Rest timer starts by itself', text: 'Tapping ✓ starts your rest countdown. Use <b>−15 / +15</b> to adjust, or <b>Skip</b>. With lock-screen alerts on, your phone <b>buzzes when rest is over</b>, even locked in your pocket.', before: tourSetDone },
-  { target: '.sheet-panel', keepSheet: true, title: 'Did something different?', text: 'Tap any number to fix it with big <b>+ / −</b> buttons. You can do this during your rest, and the timer keeps running.', before: () => { const w = tourSetDone(); openSetSheet(w.entries[0].id, w.entries[0].sets[0].id, 'lb'); } },
-  { target: '.entry .burn-btn', title: 'Burn sets', text: 'Finish an exercise with a <b>drop set</b>: tap <b>Burn set</b>, strip some weight, go to failure, then tap ✓. No numbers needed: it just marks that you did one, and stays out of suggestions and records.', before: tourActive },
-  { target: '.entry .chip', title: 'Rest time per exercise', text: 'Each exercise remembers its own rest time, like 3 minutes for bench and 1 minute for curls. Tap to change it.', before: tourActive },
-  { target: '[data-act="finish"]', title: 'Finish', text: 'When you’re done, tap <b>Finish</b> for a summary of your sets, total weight lifted, and any new personal records.', before: tourActive },
-  { target: '.card.hist', title: 'History', text: 'Every workout and run is saved here, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
-  { target: '.next-card', title: 'Cardio finishers', text: 'Machines like the <b>StairMaster</b> log <b>time and level</b>. Each session the app nudges you a minute longer, then up a level once you hit your top time.', before: () => { tourHome(); go('progress'); open('exercise', 'ex_stairmaster'); } },
-  { target: '.stat-edit', title: 'Forgot to tap Finish?', text: 'Tap the <b>duration</b> of any past workout to fix its start time and length, or end it at your last set in one tap.', before: () => { tourHome(); go('history'); open('workout', finished()[0].id); } },
-  { target: '.title-edit', title: 'Push, pull or legs?', text: 'When you finish, the app names the workout from what you did: <b>Push</b>, <b>Pull</b>, <b>Legs</b>, <b>Upper</b> or <b>Full body</b>. Tap a chip to change it, or tap the name of any past workout.', before: () => { tourHome(); go('history'); open('workout', finished()[0].id); } },
-  { target: '.card.goal', title: 'Goals', text: 'Set targets like <b>Bench 185 lb</b>, a body weight, a run distance or workouts per week, and watch the bar fill up.', before: () => { tourHome(); go('progress'); } },
-  { target: () => document.querySelector('.heatmap')?.closest('.card'), title: 'Consistency', text: 'Each square is a day and each column is a week, Sunday at the top down to Saturday at the bottom. Green means you trained.', before: () => go('progress') },
-  { target: '.pr-row', title: 'Strength & records', text: 'Your best set and estimated one-rep max for every exercise, with a mini trend line. Tap one for the full chart.', before: () => go('progress') },
-  { target: '.next-card', title: 'Exercise details', text: 'Each exercise shows what to aim for next session, your records, a strength chart over time, and every past session.', before: () => { go('progress'); open('exercise', 'ex_bench_press_barbell'); } },
-  { target: () => sectionCard('Workout length'), title: 'Workout length', text: 'How long your sessions take: average, longest, and your total time this month.', before: () => go('progress') },
-  { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
-  { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
-  { target: '.reorder-btn', title: 'Your layout', text: 'Tap <b>Edit sections</b> at the bottom of Progress to drag sections into the order you like, or hide the ones you don’t use.', before: () => go('progress') },
-  { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
-  { target: '.water-btns', title: 'Water', text: 'Tap <b>+8</b>, <b>+16.9</b> or <b>+26 oz</b> each time you drink. <b>More</b> takes any amount, lets you undo an entry and change your daily goal.', before: () => { foodDay = null; go('food'); } },
-  { target: '.food-add', title: 'Add food in one tap', text: 'Search about 200 <b>everyday foods</b> (milk, eggs, banana, rice…) and pick the amount, like <b>2 cups</b> or <b>3 eggs</b>. Foods you had recently come back with the same amount in one tap. Save your own meals under <b>My foods</b>, or use <b>Quick add</b>.', before: () => { foodDay = null; go('food'); } },
-  { target: () => document.querySelector('[data-bind="push"]')?.closest('.row-item'), title: 'Lock-screen alerts', text: 'Turn this on and your phone buzzes when rest is over, even when it’s locked or on silent.', before: () => go('settings') },
-  { target: '#sync-card', title: 'Cloud sync', text: 'Sign in and your workouts sync between your phone and computer. Everything works offline too and catches up when you’re back online.', before: () => go('settings') },
-  { title: 'That’s it!', text: 'Tap <b>Done</b> to leave the tour and get back to your own data. You can replay it any time from <b>Settings</b>.', before: () => go('settings') },
+  { title: 'Welcome to Gym Log', text: 'A quick look at the basics. It uses <b>sample workouts</b>, so nothing here is saved, and your own data comes back when the tour ends.', before: tourHome },
+  { target: '.card.routine', title: 'Start a workout', text: 'Save your usual workouts as <b>routines</b> and tap <b>Start</b>, or start an empty workout and add exercises as you go.', before: tourHome },
+  { target: '.entry .sug', title: 'It tells you what to lift', text: 'Based on last time, the app suggests your next step: <b>add a rep</b> or <b>add weight</b>. (The tour started Push Day for you.)', before: tourActive },
+  { target: firstSet, title: 'Tap ✓ after each set', text: 'Today’s targets are filled in. Tap <b>✓</b> to log the set. Did something different? Tap a number to change it.', before: tourActive },
+  { target: '#rest', title: 'Rest timer starts by itself', text: 'Logging a set starts your rest. Turn on <b>lock-screen alerts</b> in Settings and your phone buzzes when it’s over.', before: tourSetDone },
+  { target: '[data-act="finish"]', title: 'Finish', text: 'Tap <b>Finish</b> when you’re done to save the workout and see any new records.', before: tourActive },
+  { target: '.card.hist', title: 'History', text: 'Every workout and run, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
+  { target: '.card.goal', title: 'Progress', text: 'Goals, your weekly streak, strength records, runs and body weight. Tap <b>Edit sections</b> at the bottom to reorder or hide them.', before: () => { tourHome(); go('progress'); } },
+  { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories, protein and water</b> each day. Tap <b>Add food</b> to search everyday foods or save your own.', before: () => { foodDay = null; go('food'); } },
+  { target: '#sync-card', title: 'Sync', text: 'Sign in to keep your phone and computer in sync. The app also works offline.', before: () => go('settings') },
+  { title: 'That’s it!', text: 'Tap <b>Done</b> to get back to your own data. You can replay this from <b>Settings</b>.', before: () => go('settings') },
 ];
 
 function startTutorial() {

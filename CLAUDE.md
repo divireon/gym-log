@@ -34,7 +34,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.21.0)
+## Features (current: v1.22.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -60,7 +60,7 @@ targets; if none, the set is logged blank and highlighted, Finish warns). Number
    On Windows PowerShell 5.1, pass multi-line messages with `git commit -F <file>`.
 3. `git push origin main`, then poll `https://divireon.github.io/gym-log/version.json` until it shows
    the new version. The owner's phone picks it up via the "Update available" banner.
-4. If you add a feature, add a step for it to `TOUR_STEPS`.
+4. The tour (`TOUR_STEPS`) is deliberately short, basics only (owner's wish). Keep its steps accurate; add one only for a whole new area of the app.
 
 ## Testing
 
