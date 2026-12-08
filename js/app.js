@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.15.0'; // keep in step with version.json when publishing
+const VERSION = '1.15.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1494,6 +1494,7 @@ function fmtAmount(q, unit) {
   const [first, ...rest] = String(unit).split(' ');
   return `${fmtQty(q)} ${q === 1 || q < 1 ? unit : [plural(first), ...rest].join(' ')}`;
 }
+const isMeasure = u => ['g', 'oz', 'fl oz', 'tbsp', 'tsp'].includes(u) || u === 'cup' || u.startsWith('cup ');
 // +/− step per unit: measures in fractions, countable things (eggs, slices…) one at a time. Typing allows any amount.
 const unitStep = u => (u === 'g' ? 10 : u === 'oz' || u === 'fl oz' ? 1 : u === 'cup' || u.startsWith('cup ') ? 0.25
   : ['tbsp', 'tsp', 'medium', 'small', 'large', 'half'].includes(u) ? 0.5 : 1);
@@ -1969,10 +1970,13 @@ const ACTIONS = {
     const st = sheetState;
     if (!st || st.kind !== 'amount' || st.unit === el.dataset.u) return;
     const f = FOOD_BY_ID[st.dbId], u = el.dataset.u, step = unitStep(u);
-    // keep roughly the same amount of food when switching units
-    const grams = (+st.qty || 0) * f.units[st.unit];
-    st.qty = Math.max(step, Math.round(grams / f.units[u] / step) * step);
-    st.qty = Math.round(st.qty * 100) / 100;
+    // Switching between sizes or pieces (2 medium -> 2 large bananas) keeps the count.
+    // Switching to or from a measure (cup, tbsp, g...) keeps about the same amount of food.
+    if (isMeasure(st.unit) || isMeasure(u)) {
+      const grams = (+st.qty || 0) * f.units[st.unit];
+      st.qty = Math.max(step, Math.round(grams / f.units[u] / step) * step);
+      st.qty = Math.round(st.qty * 100) / 100;
+    }
     st.unit = u;
     for (const b of sheetEl.querySelectorAll('.unit-chips .chip')) b.classList.toggle('on', b.dataset.u === u);
     const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = fmtQty(st.qty);
