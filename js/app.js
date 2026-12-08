@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.18.0'; // keep in step with version.json when publishing
+const VERSION = '1.19.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -90,6 +90,7 @@ const P = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   chev: '<path d="M9.5 6l6 6-6 6"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  grip: '<path d="M5 8.5h14M5 12h14M5 15.5h14"/>',
   up: '<path d="M12 18.5V5.5M6.5 11L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5.5v13M6.5 13l5.5 5.5 5.5-5.5"/>',
   timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5l2 1.5M9.5 2.5h5"/>',
@@ -1410,28 +1411,47 @@ function viewProgress() {
   return h; };
 
   sec.bodyweight = () => {
-  let h = '';
+  // summary + log box here; the full list lives in the Body weight screen (tap the card or "All entries")
   const bws = S.all('bodyweights').sort((a, b) => a.date - b.date);
-  const latest = bws[bws.length - 1];
-  h += `<div class="section-head"><h2>Body weight</h2></div><div class="card pad">`;
-  if (latest) {
-    const cutoff = now - 30 * DAY;
-    const ref = [...bws].reverse().find(b => b.date <= cutoff) || bws[0];
-    const diff = latest.lb - ref.lb;
-    h += `<div class="bw-now"><b>${fmtNum(latest.lb, 1)}</b> lb <span class="muted small">${dateLabel(latest.date).toLowerCase()}</span>
-      ${ref !== latest ? `<span class="delta ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtNum(Math.abs(diff), 1)} lb since ${dateLabel(ref.date)}</span>` : ''}</div>`;
-    if (bws.length > 1) h += lineChart(bws.map(b => ({ x: b.date, y: b.lb })), { fmtY: v => fmtNum(v, 1), color: 'var(--gold)' });
-  }
-  h += `<div class="row" style="margin-top:${latest ? 14 : 0}px"><input class="input" inputmode="decimal" data-bind="bw" value="${esc(bwInput)}" placeholder="Today's weight (lb)"><button class="btn primary" data-act="log-bw">Log</button></div>`;
-  if (bws.length) {
-    h += `<div class="bw-list">${bws.slice(-5).reverse().map(b => `<div class="bw-item"><span class="muted">${dateLabel(b.date)}</span><span>${fmtNum(b.lb, 1)} lb</span><button class="icon-btn" data-act="del-bw" data-id="${b.id}" aria-label="Delete entry">${icon('x', 16)}</button></div>`).join('')}</div>`;
-  }
-  h += `</div>`;
-  return h; };
+  return `<div class="section-head"><h2>Body weight</h2>${bws.length ? `<button class="btn ghost sm" data-act="open" data-screen="bodyweight">All entries ${icon('chev', 16)}</button>` : ''}</div>
+    <div class="card pad">${bws.length ? `<button class="bw-open" data-act="open" data-screen="bodyweight" aria-label="Body weight details">${bwSummary(bws)}</button>` : ''}${bwLogRow(bws.length)}</div>`;
+  };
 
   const body = progressOrder().map(k => sec[k]()).join('').replace('class="section-head"', 'class="section-head first"');
   return `<header class="top"><h1>Progress</h1></header>${body}
     <button class="btn ghost block reorder-btn" data-act="progress-order">Reorder sections</button>`;
+}
+
+// ---------- body weight ----------
+function bwSummary(bws) {
+  const latest = bws[bws.length - 1];
+  const ref = [...bws].reverse().find(b => b.date <= Date.now() - 30 * DAY) || bws[0];
+  const diff = latest.lb - ref.lb;
+  let h = `<div class="bw-now"><b>${fmtNum(latest.lb, 1)}</b> lb <span class="muted small">${dateLabel(latest.date).toLowerCase()}</span>
+    ${ref !== latest ? `<span class="delta ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtNum(Math.abs(diff), 1)} lb since ${dateLabel(ref.date)}</span>` : ''}</div>`;
+  if (bws.length > 1) h += lineChart(bws.map(b => ({ x: b.date, y: b.lb })), { fmtY: v => fmtNum(v, 1), color: 'var(--gold)' });
+  return h;
+}
+const bwLogRow = hasData => `<div class="row" style="margin-top:${hasData ? 14 : 0}px"><input class="input" inputmode="decimal" data-bind="bw" value="${esc(bwInput)}" placeholder="Today's weight (lb)"><button class="btn primary" data-act="log-bw">Log</button></div>`;
+function viewBodyweight() {
+  const bws = S.all('bodyweights').sort((a, b) => a.date - b.date);
+  if (!bws.length) return `${topBar('Body weight')}<div class="card pad">${bwLogRow(false)}</div><div class="empty">No entries yet.</div>`;
+  const lbs = bws.map(b => b.lb);
+  const desc = bws.slice().reverse();
+  return `${topBar('Body weight')}
+    <div class="card pad">${bwSummary(bws)}${bwLogRow(true)}</div>
+    <div class="stats3">
+      <div class="stat"><b>${fmtNum(Math.min(...lbs), 1)}</b><span>lowest</span></div>
+      <div class="stat"><b>${fmtNum(Math.max(...lbs), 1)}</b><span>highest</span></div>
+      <div class="stat"><b>${bws.length}</b><span>entries</span></div>
+    </div>
+    <div class="section-head"><h2>All entries</h2></div>
+    <div class="card pad bw-list">${desc.map((b, i) => {
+      const prev = desc[i + 1], d = prev ? b.lb - prev.lb : 0;
+      return `<div class="bw-item"><span class="muted">${dateLabel(b.date)}</span>
+        <span>${fmtNum(b.lb, 1)} lb${prev && d ? ` <small class="${d > 0 ? 'bw-up' : 'bw-down'}">${d > 0 ? '+' : '−'}${fmtNum(Math.abs(d), 1)}</small>` : ''}</span>
+        <button class="icon-btn" data-act="del-bw" data-id="${b.id}" aria-label="Delete entry">${icon('x', 16)}</button></div>`;
+    }).join('')}</div>`;
 }
 
 // Order of the Progress sections, saved in settings (synced). Unknown/new sections are appended.
@@ -1450,10 +1470,52 @@ function renderProgressOrder() {
   const panel = sheetEl.querySelector('.sheet-panel');
   if (!panel || !sheetState || sheetState.kind !== 'progress-order') return;
   const order = progressOrder(), names = Object.fromEntries(PROGRESS_SECTIONS);
-  panel.innerHTML = `<div class="sheet-pad"><h3>Reorder sections</h3>
-    <div class="card list" style="margin-top:12px">${order.map((k, i) => `<div class="row-item"><span>${esc(names[k])}</span>
-      <div class="row" style="gap:2px"><button class="icon-btn" data-act="po-move" data-k="${k}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up', 18)}</button><button class="icon-btn" data-act="po-move" data-k="${k}" data-d="1" ${i === order.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down', 18)}</button></div></div>`).join('')}</div>
+  panel.innerHTML = `<div class="sheet-pad"><h3>Reorder sections</h3><p class="muted small" style="margin:4px 0 0">Hold a section and drag it up or down.</p>
+    <div class="card list po-list" style="margin-top:12px">${order.map(k => `<div class="po-row" data-k="${k}"><span>${esc(names[k])}</span>${icon('grip', 20)}</div>`).join('')}</div>
     <div class="row gap" style="margin-top:16px"><button class="btn block" data-act="po-reset">Reset</button><button class="btn block primary" data-act="close-sheet">Done</button></div></div>`;
+  bindReorderDrag(panel.querySelector('.po-list'));
+}
+/** Drag a row (mouse or finger) to a new spot; the others slide out of the way. Saves on release. */
+function bindReorderDrag(listEl) {
+  listEl.addEventListener('pointerdown', e => {
+    const row = e.target.closest('.po-row');
+    if (!row || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    const rows = [...listEl.querySelectorAll('.po-row')];
+    const from = rows.indexOf(row), h = row.getBoundingClientRect().height, startY = e.clientY;
+    let to = from;
+    row.classList.add('dragging');
+    listEl.classList.add('is-dragging');
+    const id = e.pointerId;
+    const move = ev => {
+      if (ev.pointerId !== id) return;
+      const y = Math.max(-from * h, Math.min((rows.length - 1 - from) * h, ev.clientY - startY));
+      row.style.transform = `translateY(${y}px)`;
+      to = Math.max(0, Math.min(rows.length - 1, from + Math.round(y / h)));
+      rows.forEach((r, i) => {
+        if (r === row) return;
+        const shift = from < to && i > from && i <= to ? -h : from > to && i < from && i >= to ? h : 0;
+        r.style.transform = shift ? `translateY(${shift}px)` : '';
+      });
+    };
+    const end = ev => {
+      if (ev.pointerId !== id) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (to !== from) {
+        const order = progressOrder();
+        const [k] = order.splice(from, 1);
+        order.splice(to, 0, k);
+        S.setSettings({ progressOrder: order });
+      }
+      renderProgressOrder();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  });
+  listEl.addEventListener('dragstart', e => e.preventDefault()); // no native image/text drag on desktop
 }
 
 // ---------- views: food ----------
@@ -2050,6 +2112,7 @@ const SCREENS = {
   goal: viewGoal,
   'food-targets': viewFoodTargets,
   foods: viewFoods,
+  bodyweight: viewBodyweight,
 };
 const ON_OPEN = {
   'food-targets': () => {
@@ -2101,13 +2164,6 @@ const ACTIONS = {
   'food-today': () => { foodDay = null; render(); },
   'food-add': () => openFoodAdd(),
   'progress-order': () => openProgressOrder(),
-  'po-move': el => {
-    const order = progressOrder(), i = order.indexOf(el.dataset.k), j = i + Number(el.dataset.d);
-    if (i < 0 || j < 0 || j >= order.length) return;
-    [order[i], order[j]] = [order[j], order[i]];
-    S.setSettings({ progressOrder: order });
-    renderProgressOrder();
-  },
   'po-reset': () => { S.setSettings({ progressOrder: null }); renderProgressOrder(); },
   'water-add': el => {
     const oz = Number(el.dataset.oz);
@@ -2765,7 +2821,7 @@ const TOUR_STEPS = [
   { target: () => sectionCard('Workout length'), title: 'Workout length', text: 'How long your sessions take: average, longest, and your total time this month.', before: () => go('progress') },
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
-  { target: '.reorder-btn', title: 'Your order', text: 'Put the sections you check most at the top. Tap <b>Reorder sections</b> at the bottom of Progress and move them up or down.', before: () => go('progress') },
+  { target: '.reorder-btn', title: 'Your order', text: 'Put the sections you check most at the top. Tap <b>Reorder sections</b> at the bottom of Progress and drag them into place.', before: () => go('progress') },
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.water-btns', title: 'Water', text: 'Tap <b>+8</b>, <b>+16.9</b> or <b>+26 oz</b> each time you drink. <b>More</b> takes any amount, lets you undo an entry and change your daily goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.food-add', title: 'Add food in one tap', text: 'Search about 200 <b>everyday foods</b> (milk, eggs, banana, rice…) and pick the amount, like <b>2 cups</b> or <b>3 eggs</b>. Foods you had recently come back with the same amount in one tap. Save your own meals under <b>My foods</b>, or use <b>Quick add</b>.', before: () => { foodDay = null; go('food'); } },
