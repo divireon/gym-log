@@ -19,6 +19,7 @@
   --violet: #a78bfa;
   --burn: #fb923c;
   --burn-soft: rgba(251, 146, 60, .14);
+  --kcal: #fb923c;
   --danger: #f87171;
   --r: 12px;
   --tab-h: 58px;
@@ -467,9 +468,10 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .fb-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 14px; color: var(--muted); }
 .fb-top b { color: var(--text); font-size: 20px; letter-spacing: -.02em; }
 .fb .goal-bar { height: 8px; margin: 7px 0 5px; }
+.fb .goal-bar i { background: var(--kcal); }
 .fb.protein .goal-bar i { background: var(--violet); }
-.fb.over .goal-bar i { background: var(--burn); }
-.fb.over .small { color: var(--burn); }
+.fb.over .goal-bar i { background: var(--danger); }
+.fb.over .small { color: var(--danger); }
 .btn.food-add { margin: 4px 0 0; gap: 6px; }
 .food-row small { font-size: 12px; }
 .food-add-btns { display: flex; gap: 8px; padding: 10px 12px 2px; }
@@ -528,8 +530,8 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .wf-goal { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--faint); pointer-events: none; z-index: 1; }
 .wf-day { display: flex; flex-direction: column; align-items: stretch; gap: 4px; background: none; border: 0; padding: 0; color: var(--faint); font: inherit; cursor: pointer; min-width: 0; }
 .wf-col { flex: 1; display: flex; align-items: flex-end; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
-.wf-col i { display: block; width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 0; }
-.wf-col i.over { background: var(--gold); }
+.wf-col i { display: block; width: 100%; background: var(--kcal); border-radius: 4px 4px 0 0; min-height: 0; }
+.wf-col i.over { background: var(--danger); }
 .wf-day small { font-size: 11px; text-align: center; line-height: 14px; }
 .wf-avg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .wf-avg div { display: flex; flex-direction: column; gap: 2px; }
