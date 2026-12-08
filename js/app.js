@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.24.0'; // keep in step with version.json when publishing
+const VERSION = '1.25.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -97,6 +97,7 @@ const P = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   grip: '<path d="M5 8.5h14M5 12h14M5 15.5h14"/>',
   up: '<path d="M12 18.5V5.5M6.5 11L12 5.5l5.5 5.5"/>',
+  flat: '<path d="M4 15l5-5 4 4 7-7M4 19.5h16"/>',
   down: '<path d="M12 5.5v13M6.5 13l5.5 5.5 5.5-5.5"/>',
   timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5l2 1.5M9.5 2.5h5"/>',
   run: '<circle cx="15" cy="4.5" r="1.8"/><path d="M7 21l3.2-6.2L13.5 17v4M5.5 11.5l3-3.5 4.5 1 2 3.5 3.5 1M10.2 14.8l1.3-5.3"/>',
@@ -347,6 +348,41 @@ function suggest(exId, wid) {
 function targetsFor(exId, wid) {
   const s = suggest(exId, wid);
   return s && s.targets.length ? s.targets : (lastSession(exId, wid) || []);
+}
+
+// ---------- stall alerts ----------
+// A lift counts as stalled only when its best estimated max hasn't gone up for a whole window
+// of sessions, so one bad day never triggers it. Legs get a longer window than arms, and the
+// window grows after a year of logging that lift (gains naturally slow down).
+const STALL_TIPS = [
+  'Reset: drop the weight about 10% and build back up over 2–3 weeks.',
+  'Change the rep range for a few weeks, e.g. heavier sets of 4–6.',
+  'Check sleep, food and protein. Eating under maintenance often stalls strength.',
+];
+function stallWindowDays(e, firstAt) {
+  let d = e.group === 'Legs' ? 42 : BARBELL_NAMES.test(e.name) ? 28 : 21;
+  if (Date.now() - firstAt > 365 * DAY) d = Math.round(d * 1.5);
+  return d;
+}
+function stallFor(exId) {
+  if (S.settings().stallAlerts === false) return null;
+  const e = ex(exId);
+  if (!e || (e.type !== 'weight' && e.type !== 'bodyweight')) return null;
+  const sess = sessionsFor(exId);
+  if (sess.length < 6) return null;
+  const bw = e.type === 'bodyweight' ? (latestBw() || 150) : 0;
+  const score = s => Math.max(...s.sets.map(z => e1rm(bw + (+z.lb || 0), +z.reps || 0)));
+  let best = 0, bestAt = 0, after = 0;
+  for (const s of sess) {
+    const v = score(s);
+    if (v > best * 1.005) { best = v; bestAt = s.at; after = 0; } else after++;
+  }
+  const now = Date.now(), win = stallWindowDays(e, sess[0].at);
+  if (!bestAt || after < 4 || now - bestAt < win * DAY) return null;
+  if (now - sess[sess.length - 1].at > 21 * DAY) return null; // not training it lately
+  if ((S.settings().stallHide || {})[exId] === bestAt) return null;
+  const weeks = Math.floor((now - bestAt) / (7 * DAY));
+  return { weeks, bestAt, best, sessions: after };
 }
 
 // ---------- goals ----------
@@ -1049,6 +1085,7 @@ function entryCard(w, en, i = -1) {
   const t = e.type;
   const prev = lastSession(en.exId, w.id) || [];
   const sug = suggest(en.exId, w.id);
+  const stall = stallFor(en.exId);
   const targets = sug && sug.targets.length ? sug.targets : prev;
   const cols = t === 'weight' ? ['lb', 'Reps'] : t === 'bodyweight' ? ['+lb', 'Reps'] : t === 'cardio' ? ['Time', 'Level'] : ['Time'];
   const sugIcon = { weight: 'up', reps: 'plus', hold: 'back', new: 'chev' };
@@ -1063,6 +1100,7 @@ function entryCard(w, en, i = -1) {
       <button class="icon-btn" data-act="remove-entry" aria-label="Remove exercise">${icon('x', 18)}</button>
     </div>
     ${sug ? `<div class="sug sug-${sug.mode}">${icon(sugIcon[sug.mode] || 'chev', 15)}<span>${sug.text}</span></div>` : ''}
+    ${stall ? `<button class="stall-tag" data-act="open" data-screen="exercise" data-id="${en.exId}">${icon('flat', 14)}<span>Stalled ~${stall.weeks} wk · tap for ideas</span></button>` : ''}
     ${warmBtn}
     <div class="set-grid set-head t-${t}"><span>Set</span><span>Last time</span>${cols.map(c => `<span>${c}</span>`).join('')}<span></span></div>
     ${en.sets.map((s, j) => setRow(t, en, s, j, prev, targets, w.id)).join('')}
@@ -1282,6 +1320,13 @@ function viewExercise(id, opts = {}) {
       return sug ? `<div class="card pad next-card"><div class="card-head"><span class="card-title">Next session</span>
         ${t !== 'time' ? `<button class="faint small" data-act="open" data-screen="exercise-edit" data-id="${id}">${c.repMin}–${c.repMax} ${t === 'cardio' ? 'min' : 'reps'}${t === 'weight' ? ` · +${c.inc} lb` : ''}</button>` : ''}</div>
         <p>${sug.text}</p>${sug.targets.length ? `<p class="faint small" style="margin-top:6px">Last time: ${(lastSession(id) || []).map(z => fmtSetShort(t, z)).join(' · ')}</p>` : ''}</div>` : '';
+    })()}
+    ${(() => {
+      const st = stallFor(id);
+      return st ? `<div class="card pad stall-card"><div class="card-head"><span class="card-title">${icon('flat', 16)} Stalled about ${st.weeks} weeks</span>
+        <button class="faint small" data-act="stall-hide" data-id="${id}" data-at="${st.bestAt}">Hide</button></div>
+        <p class="small">Your best (est. 1RM ${fmtNum(st.best)}) was ${relDays(st.bestAt)}, and the ${st.sessions} sessions since haven’t beaten it. That happens. Some ideas:</p>
+        <ul class="stall-tips">${STALL_TIPS.map(t => `<li>${t}</li>`).join('')}</ul></div>` : '';
     })()}
     <div class="stats3">${records}</div>
     <div class="card pad">
@@ -2227,7 +2272,8 @@ function viewSettings() {
       ${sw('wakeLock', 'Keep screen on during workouts')}
     </div>
     <div class="section-head"><h2>Exercises</h2></div>
-    <div class="card list"><button class="row-item" data-act="open" data-screen="exercises"><span>Manage exercises</span><span class="meta">${S.all('exercises').length} ${icon('chev', 18)}</span></button></div>
+    <div class="card list"><button class="row-item" data-act="open" data-screen="exercises"><span>Manage exercises</span><span class="meta">${S.all('exercises').length} ${icon('chev', 18)}</span></button>
+      ${sw('stallAlerts', 'Stall alerts', 'Flags a lift that hasn’t gone up in a few weeks. Legs get longer.')}</div>
     <div class="section-head"><h2>Cloud sync</h2></div>
     <div class="card pad" id="sync-card">${syncCardHTML()}</div>
     <div class="section-head"><h2>Backup</h2></div>
@@ -2878,6 +2924,7 @@ const ACTIONS = {
   },
 
   // exercises
+  'stall-hide': el => { const h = { ...(S.settings().stallHide || {}) }; h[el.dataset.id] = Number(el.dataset.at); S.setSettings({ stallHide: h }); toast('Hidden until you set a new best'); render(); },
   'ex-metric': el => { nav.opts = { ...nav.opts, metric: el.dataset.m }; render(); },
   'save-exercise': () => {
     const e = exDraft;
@@ -3052,6 +3099,7 @@ const BINDS = {
     render();
   },
   'set-vibrate': el => S.setSettings({ vibrate: el.checked }),
+  'set-stallAlerts': el => S.setSettings({ stallAlerts: el.checked }),
   'set-wakeLock': el => { S.setSettings({ wakeLock: el.checked }); syncWakeLock(); },
 };
 
