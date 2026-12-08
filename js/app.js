@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.20.0'; // keep in step with version.json when publishing
+const VERSION = '1.21.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -90,6 +90,8 @@ const P = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   chev: '<path d="M9.5 6l6 6-6 6"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeOff: '<path d="M4 4l16 16M9.9 5.8A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.9 3.7M6.3 7.6C3.9 9.3 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.5 0 2.8-.4 4-1M10 10.1a2.8 2.8 0 0 0 3.9 3.9"/>',
   grip: '<path d="M5 8.5h14M5 12h14M5 15.5h14"/>',
   up: '<path d="M12 18.5V5.5M6.5 11L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5.5v13M6.5 13l5.5 5.5 5.5-5.5"/>',
@@ -1434,15 +1436,16 @@ function viewProgress() {
   return h; };
 
   sec.bodyweight = () => {
-  // summary + log box here; the full list lives in the Body weight screen (tap the card or "All entries")
+  // summary + log box here; tap the weight/chart for the Body weight screen with every entry
   const bws = S.all('bodyweights').sort((a, b) => a.date - b.date);
-  return `<div class="section-head"><h2>Body weight</h2>${bws.length ? `<button class="btn ghost sm" data-act="open" data-screen="bodyweight">All entries ${icon('chev', 16)}</button>` : ''}</div>
+  return `<div class="section-head"><h2>Body weight</h2></div>
     <div class="card pad">${bws.length ? `<button class="bw-open" data-act="open" data-screen="bodyweight" aria-label="Body weight details">${bwSummary(bws)}</button>` : ''}${bwLogRow(bws.length)}</div>`;
   };
 
-  const body = progressOrder().map(k => sec[k]()).join('').replace('class="section-head"', 'class="section-head first"');
-  return `<header class="top"><h1>Progress</h1></header>${body}
-    <button class="btn ghost block reorder-btn" data-act="progress-order">Reorder sections</button>`;
+  const hidden = progressHidden();
+  const body = progressOrder().filter(k => !hidden.includes(k)).map(k => sec[k]()).join('').replace('class="section-head"', 'class="section-head first"');
+  return `<header class="top"><h1>Progress</h1></header>${body || '<div class="empty" style="margin-top:8px">All sections are hidden.</div>'}
+    <button class="btn ghost block reorder-btn" data-act="progress-order">Edit sections</button>`;
 }
 
 // ---------- body weight ----------
@@ -1485,6 +1488,7 @@ function progressOrder() {
   const saved = (S.settings().progressOrder || []).filter(k => keys.includes(k));
   return [...new Set([...saved, ...keys])];
 }
+const progressHidden = () => S.settings().progressHidden || [];
 function openProgressOrder() {
   openSheet('', { kind: 'progress-order', onClose: () => render() });
   renderProgressOrder();
@@ -1492,9 +1496,14 @@ function openProgressOrder() {
 function renderProgressOrder() {
   const panel = sheetEl.querySelector('.sheet-panel');
   if (!panel || !sheetState || sheetState.kind !== 'progress-order') return;
-  const order = progressOrder(), names = Object.fromEntries(PROGRESS_SECTIONS);
-  panel.innerHTML = `<div class="sheet-pad"><h3>Reorder sections</h3><p class="muted small" style="margin:4px 0 0">Hold a section and drag it up or down.</p>
-    <div class="card list po-list" style="margin-top:12px">${order.map(k => `<div class="po-row" data-k="${k}"><span>${esc(names[k])}</span>${icon('grip', 20)}</div>`).join('')}</div>
+  const order = progressOrder(), names = Object.fromEntries(PROGRESS_SECTIONS), hidden = progressHidden();
+  panel.innerHTML = `<div class="sheet-pad"><h3>Edit sections</h3><p class="muted small" style="margin:4px 0 0">Drag to reorder. Tap the eye to hide or show a section.</p>
+    <div class="card list po-list" style="margin-top:12px">${order.map(k => {
+      const off = hidden.includes(k);
+      return `<div class="po-row ${off ? 'off' : ''}" data-k="${k}">
+        <button class="icon-btn po-eye" data-act="po-hide" data-k="${k}" aria-label="${off ? 'Show' : 'Hide'} ${esc(names[k])}">${icon(off ? 'eyeOff' : 'eye', 20)}</button>
+        <span class="po-name">${esc(names[k])}</span>${icon('grip', 20)}</div>`;
+    }).join('')}</div>
     <div class="row gap" style="margin-top:16px"><button class="btn block" data-act="po-reset">Reset</button><button class="btn block primary" data-act="close-sheet">Done</button></div></div>`;
   bindReorderDrag(panel.querySelector('.po-list'));
 }
@@ -1502,7 +1511,7 @@ function renderProgressOrder() {
 function bindReorderDrag(listEl) {
   listEl.addEventListener('pointerdown', e => {
     const row = e.target.closest('.po-row');
-    if (!row || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!row || e.target.closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
     const rows = [...listEl.querySelectorAll('.po-row')];
     const from = rows.indexOf(row), h = row.getBoundingClientRect().height, startY = e.clientY;
@@ -2187,7 +2196,12 @@ const ACTIONS = {
   'food-today': () => { foodDay = null; render(); },
   'food-add': () => openFoodAdd(),
   'progress-order': () => openProgressOrder(),
-  'po-reset': () => { S.setSettings({ progressOrder: null }); renderProgressOrder(); },
+  'po-reset': () => { S.setSettings({ progressOrder: null, progressHidden: null }); renderProgressOrder(); },
+  'po-hide': el => {
+    const k = el.dataset.k, h = progressHidden();
+    S.setSettings({ progressHidden: h.includes(k) ? h.filter(x => x !== k) : [...h, k] });
+    renderProgressOrder();
+  },
   'water-add': el => {
     const oz = Number(el.dataset.oz);
     addWater(oz);
@@ -2850,7 +2864,7 @@ const TOUR_STEPS = [
   { target: () => sectionCard('Workout length'), title: 'Workout length', text: 'How long your sessions take: average, longest, and your total time this month.', before: () => go('progress') },
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
-  { target: '.reorder-btn', title: 'Your order', text: 'Put the sections you check most at the top. Tap <b>Reorder sections</b> at the bottom of Progress and drag them into place.', before: () => go('progress') },
+  { target: '.reorder-btn', title: 'Your layout', text: 'Tap <b>Edit sections</b> at the bottom of Progress to drag sections into the order you like, or hide the ones you don’t use.', before: () => go('progress') },
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.water-btns', title: 'Water', text: 'Tap <b>+8</b>, <b>+16.9</b> or <b>+26 oz</b> each time you drink. <b>More</b> takes any amount, lets you undo an entry and change your daily goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.food-add', title: 'Add food in one tap', text: 'Search about 200 <b>everyday foods</b> (milk, eggs, banana, rice…) and pick the amount, like <b>2 cups</b> or <b>3 eggs</b>. Foods you had recently come back with the same amount in one tap. Save your own meals under <b>My foods</b>, or use <b>Quick add</b>.', before: () => { foodDay = null; go('food'); } },

@@ -501,3 +501,8 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .po-list { overflow: visible; }
 .po-row:first-child { border-radius: var(--r) var(--r) 0 0; }
 .po-row:last-child { border-radius: 0 0 var(--r) var(--r); }
+.po-row { gap: 6px; padding-left: 6px; }
+.po-name { flex: 1; }
+.po-row .po-eye svg { color: var(--muted); }
+.po-row.off .po-name { color: var(--faint); text-decoration: line-through; }
+.po-row.off .po-eye svg { color: var(--faint); }
