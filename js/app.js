@@ -1,13 +1,14 @@
 import * as S from './store.js';
 import { SEED_EXERCISES } from './seed.js';
 import { FOOD_DB, FOOD_BY_ID } from './foods-db.js';
+import { scanCanvas, nativeDetector, checksumOk } from './barcode.js';
 import { lineChart, sparkline } from './charts.js';
 import * as Sync from './sync.js';
 import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.23.1'; // keep in step with version.json when publishing
+const VERSION = '1.24.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -92,6 +93,8 @@ const P = {
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   eyeOff: '<path d="M4 4l16 16M9.9 5.8A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.9 3.7M6.3 7.6C3.9 9.3 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.5 0 2.8-.4 4-1M10 10.1a2.8 2.8 0 0 0 3.9 3.9"/>',
+  barcode: '<path d="M4 6v12M7 6v12M10.5 6v12M13 6v12M16.5 6v12M20 6v12"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   grip: '<path d="M5 8.5h14M5 12h14M5 15.5h14"/>',
   up: '<path d="M12 18.5V5.5M6.5 11L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5.5v13M6.5 13l5.5 5.5 5.5-5.5"/>',
@@ -118,19 +121,28 @@ const exType = id => (ex(id) ? ex(id).type : 'weight');
 const finished = () => S.all('workouts').filter(w => w.endedAt).sort((a, b) => b.startedAt - a.startedAt);
 const runList = () => S.all('runs').sort((a, b) => b.date - a.date);
 const activities = () => [...finished().map(w => w.startedAt), ...S.all('runs').map(r => r.date)];
-const newSet = (burn = false) => ({ id: S.uid(), lb: '', reps: '', sec: '', lvl: '', done: false, ...(burn ? { burn: true } : {}) });
+const newSet = (kind = '') => ({ id: S.uid(), lb: '', reps: '', sec: '', lvl: '', done: false, ...(kind === 'burn' ? { burn: true } : kind === 'warm' ? { warm: true } : {}) });
 // Burn sets (drop sets) are just a marker: no numbers, only that one was done. They count toward
 // the set total, but not toward suggestions, PRs or charts. (Older burn sets may still hold numbers.)
 const isBurn = s => !!(s && s.burn);
-const workSets = sets => sets.filter(s => !isBurn(s));
-/** Position of set j among sets of its own kind (work sets and burn sets are numbered apart). */
+// Warm-up sets sit before the work sets. Like burn sets they stay out of suggestions, records,
+// charts, set counts and volume.
+const isWarm = s => !!(s && s.warm);
+const setKind = s => (isBurn(s) ? 'burn' : isWarm(s) ? 'warm' : 'work');
+const workSets = sets => sets.filter(s => setKind(s) === 'work');
+/** Position of set j among sets of its own kind (warm-up, work and burn sets are numbered apart). */
 function kindIndex(en, j) {
-  const b = isBurn(en.sets[j]);
+  const k0 = setKind(en.sets[j]);
   let n = 0;
-  for (let k = 0; k < j; k++) if (isBurn(en.sets[k]) === b) n++;
+  for (let k = 0; k < j; k++) if (setKind(en.sets[k]) === k0) n++;
   return n;
 }
-const setLabel = (en, j) => isBurn(en.sets[j]) ? (en.sets.filter(isBurn).length > 1 ? `B${kindIndex(en, j) + 1}` : 'B') : String(kindIndex(en, j) + 1);
+function setLabel(en, j) {
+  const k = setKind(en.sets[j]);
+  if (k === 'work') return String(kindIndex(en, j) + 1);
+  const L = k === 'burn' ? 'B' : 'W';
+  return en.sets.filter(x => setKind(x) === k).length > 1 ? `${L}${kindIndex(en, j) + 1}` : L;
+}
 
 function activeWorkout() {
   const id = S.getMeta('activeWorkoutId');
@@ -138,13 +150,13 @@ function activeWorkout() {
   return w && !w.deleted && !w.endedAt ? w : null;
 }
 
-/** Work sets (or, with burn=true, burn sets) from the most recent finished workout that had them. */
-function lastSession(exId, excludeWid, burn = false) {
+/** Work sets (or warm-up / burn sets, by kind) from the most recent finished workout that had them. */
+function lastSession(exId, excludeWid, kind = 'work') {
   for (const w of finished()) {
     if (w.id === excludeWid) continue;
     for (const en of w.entries) {
       if (en.exId !== exId) continue;
-      const sets = en.sets.filter(s => s.done && isBurn(s) === burn);
+      const sets = en.sets.filter(s => s.done && setKind(s) === kind);
       if (sets.length) return sets;
     }
   }
@@ -169,7 +181,7 @@ function bests(exId, { skipSetId = null, excludeWorkout = null } = {}) {
     for (const en of w.entries) {
       if (en.exId !== exId) continue;
       for (const s of en.sets) {
-        if (!s.done || isBurn(s) || s.id === skipSetId) continue;
+        if (!s.done || setKind(s) !== 'work' || s.id === skipSetId) continue;
         b.any = true;
         const lb = +s.lb || 0, reps = +s.reps || 0, sec = +s.sec || 0;
         const e = e1rm(lb, reps);
@@ -203,7 +215,7 @@ function recomputePRs(w, exId) {
   if (!hist.any) return false;
   const run = { e1rm: hist.e1rm, lb: hist.lb, reps: hist.reps, sec: hist.sec, lvl: hist.lvl };
   let fresh = false;
-  sets.filter(s => s.done && !isBurn(s) && !setMissing(t, s))
+  sets.filter(s => s.done && setKind(s) === 'work' && !setMissing(t, s))
     .sort((a, b) => (a.doneAt || 0) - (b.doneAt || 0))
     .forEach(s => {
       const lb = +s.lb || 0, reps = +s.reps || 0, sec = +s.sec || 0, lvl = +s.lvl || 0, e = e1rm(lb, reps);
@@ -222,7 +234,7 @@ function recomputePRs(w, exId) {
 function wStats(w) {
   let sets = 0, vol = 0, prs = 0;
   for (const en of w.entries) for (const s of en.sets) {
-    if (!s.done) continue;
+    if (!s.done || isWarm(s)) continue;
     sets++;
     if (exType(en.exId) === 'weight') vol += (+s.lb || 0) * (+s.reps || 0);
     if (s.pr) prs++;
@@ -356,7 +368,7 @@ function liftBestFor(exId, reps = 1) {
   for (const w of S.all('workouts')) for (const en of w.entries) {
     if (en.exId !== exId) continue;
     for (const s of en.sets) {
-      if (!s.done || isBurn(s)) continue;
+      if (!s.done || setKind(s) !== 'work') continue;
       if (reps > 1 && (+s.reps || 0) < reps) continue; // a plain weight goal counts any set, as before
       best = Math.max(best ?? 0, +s.lb || 0);
     }
@@ -733,7 +745,7 @@ function renderSetSheet() {
   if (!c || !panel) return;
   const { en, j, s, t } = c, d = sheetState.draft;
   const burn = isBurn(s);
-  const p = (lastSession(en.exId, c.w.id, burn) || [])[kindIndex(en, j)];
+  const p = (lastSession(en.exId, c.w.id, setKind(s)) || [])[kindIndex(en, j)];
   const field = (f, label) => {
     const st = stepsFor(t, f);
     const shown = f === 'sec' ? (d.sec !== '' ? fmtClock(d.sec) : '') : num(d[f]);
@@ -877,10 +889,82 @@ function makeEntry(exId, count) {
   const n = count || (last ? last.length : exType(exId) === 'cardio' ? 1 : 3);
   return { id: S.uid(), exId, sets: Array.from({ length: n }, newSet) };
 }
+// --- warm-ups ---
+const BARBELL_NAMES = /barbell|^(deadlift|squat|front squat|romanian deadlift|bench press|overhead press|sumo deadlift)$/i;
+/** Suggested warm-ups for a working weight W: a few lighter sets that build up to it. */
+function warmupPlan(e, W) {
+  const r5 = x => Math.round(x / 5) * 5;
+  const bar = BARBELL_NAMES.test(e.name || '');
+  const steps = bar ? [[0.5, 5], [0.7, 3], ...(W >= 225 ? [[0.85, 2]] : [])] : [[0.5, 8], [0.75, 4]];
+  const out = [];
+  if (bar && W > 65) out.push({ lb: 45, reps: 10 });
+  for (const [f, reps] of steps) {
+    const lb = r5(W * f);
+    if (lb <= 0 || lb >= W || (bar && lb <= 45) || out.some(x => x.lb >= lb)) continue;
+    out.push({ lb, reps });
+  }
+  return out;
+}
+/** The weight of today's first work set: what's typed, else the suggestion, else last time's best. */
+function workingWeight(en, wid) {
+  const j = en.sets.findIndex(x => setKind(x) === 'work');
+  const s = en.sets[j];
+  if (s && +s.lb > 0) return +s.lb;
+  const h = j >= 0 ? hintFor(en, j, targetsFor(en.exId, wid), wid) : {};
+  if (+h.lb > 0) return +h.lb;
+  const last = lastSession(en.exId, wid);
+  return last ? Math.max(...last.map(x => +x.lb || 0)) : 0;
+}
+
+// --- supersets: consecutive entries (or routine items) sharing the same `ss` id ---
+/** Keep superset ids tidy: a group must be consecutive and have 2+ members, else it's split/cleared. */
+function normalizeSS(list) {
+  const seen = new Set();
+  for (let i = 0; i < list.length;) {
+    const id = list[i].ss;
+    if (!id) { i++; continue; }
+    let k = i;
+    while (k + 1 < list.length && list[k + 1].ss === id) k++;
+    const fresh = seen.has(id) ? S.uid() : id; // the same id further down is a separate group
+    seen.add(fresh);
+    for (let x = i; x <= k; x++) list[x].ss = k > i ? fresh : null;
+    i = k + 1;
+  }
+  return list;
+}
+/** Link or unlink item i with item i+1. */
+function toggleSS(list, i) {
+  const a = list[i], b = list[i + 1];
+  if (!a || !b) return;
+  if (a.ss && a.ss === b.ss) {
+    const tail = S.uid();
+    for (let x = i + 1; x < list.length && list[x].ss === a.ss; x++) list[x].ss = tail;
+  } else {
+    const id = a.ss || S.uid(), old = b.ss;
+    for (let x = i + 1; x < list.length && (x === i + 1 || (old && list[x].ss === old)); x++) list[x].ss = id;
+    a.ss = id;
+  }
+  normalizeSS(list);
+}
+/** Where an entry sits in its superset: null, or {first, last, i, size, members}. */
+function ssPos(list, i) {
+  const id = list[i] && list[i].ss;
+  if (!id) return null;
+  let a = i, b = i;
+  while (a > 0 && list[a - 1].ss === id) a--;
+  while (b < list.length - 1 && list[b + 1].ss === id) b++;
+  return { first: i === a, last: i === b, size: b - a + 1, members: list.slice(a, b + 1) };
+}
+const ssJoin = (list, i, act) => {
+  const on = list[i].ss && list[i].ss === list[i + 1].ss;
+  return `<div class="ss-join-wrap${on ? ' on' : ''}"><button class="ss-join${on ? ' on' : ''}" data-act="${act}" data-i="${i}">${icon('link', 14)}${on ? 'Superset' : 'Superset with next'}</button></div>`;
+};
+
 function startWorkout(routine) {
   if (activeWorkout()) { toast('Finish your current workout first'); go('workout'); return; }
   const w = { id: S.uid(), name: routine ? routine.name : defaultWorkoutName(), routineId: routine ? routine.id : null, startedAt: Date.now(), endedAt: null, entries: [] };
-  if (routine) for (const it of routine.items) if (ex(it.exId)) w.entries.push(makeEntry(it.exId, it.sets));
+  if (routine) for (const it of routine.items) if (ex(it.exId)) w.entries.push({ ...makeEntry(it.exId, it.sets), ss: it.ss || null });
+  normalizeSS(w.entries);
   S.put('workouts', w);
   S.setMeta('activeWorkoutId', w.id);
   go('workout');
@@ -897,12 +981,12 @@ function discardWorkout(w) {
  */
 function hintFor(en, j, prev, wid) {
   const k = kindIndex(en, j);
-  if (isBurn(en.sets[j])) return {};
+  if (setKind(en.sets[j]) !== 'work') return {}; // burn sets have no numbers; warm-ups come filled in
   const p = prev[k] || prev[prev.length - 1];
   if (p) return p;
   for (let i = j - 1; i >= 0; i--) {
     const s = en.sets[i];
-    if (!isBurn(s) && [s.lb, s.reps, s.sec, s.lvl].some(v => v !== '' && v != null)) return s;
+    if (setKind(s) === 'work' && [s.lb, s.reps, s.sec, s.lvl].some(v => v !== '' && v != null)) return s;
   }
   return {};
 }
@@ -953,14 +1037,14 @@ function viewActive(w) {
       <button class="btn primary sm" data-act="finish">Finish</button>
     </header>
     ${S.getMeta('tipLogFlow') ? '' : `<div class="tip">${icon('check', 16)}<span>Tap <b>✓</b> the moment you finish a set. That starts your rest right away. Change the numbers afterwards by tapping them.</span><button class="icon-btn" data-act="dismiss-tip" aria-label="Dismiss tip">${icon('x', 16)}</button></div>`}
-    ${w.entries.map(en => entryCard(w, en)).join('') || `<div class="empty">Add your first exercise to get going.</div>`}
+    ${w.entries.map((en, i) => entryCard(w, en, i) + (i < w.entries.length - 1 ? ssJoin(w.entries, i, 'ss-toggle') : '')).join('') || `<div class="empty">Add your first exercise to get going.</div>`}
     <div class="stack">
       <button class="btn block" data-act="pick-ex" data-for="workout">${icon('plus')} Add exercise</button>
       <button class="btn ghost danger-text block" data-act="discard">Discard workout</button>
     </div>`;
 }
 
-function entryCard(w, en) {
+function entryCard(w, en, i = -1) {
   const e = ex(en.exId) || { name: 'Unknown exercise', type: 'weight', rest: 0 };
   const t = e.type;
   const prev = lastSession(en.exId, w.id) || [];
@@ -968,13 +1052,18 @@ function entryCard(w, en) {
   const targets = sug && sug.targets.length ? sug.targets : prev;
   const cols = t === 'weight' ? ['lb', 'Reps'] : t === 'bodyweight' ? ['+lb', 'Reps'] : t === 'cardio' ? ['Time', 'Level'] : ['Time'];
   const sugIcon = { weight: 'up', reps: 'plus', hold: 'back', new: 'chev' };
-  return `<section class="card entry" data-entry="${en.id}">
+  const pos = i >= 0 ? ssPos(w.entries, i) : null;
+  const warm = en.sets.filter(isWarm), anyDone = en.sets.some(x => x.done);
+  const warmBtn = t !== 'weight' ? '' : !warm.length && !anyDone ? `<button class="btn ghost sm warm-btn" data-act="add-warmup">${icon('plus', 15)} Warm-up sets</button>`
+    : warm.length && !warm.some(x => x.done) ? `<button class="btn ghost sm warm-btn muted-btn" data-act="remove-warmup">${icon('minus', 15)} Remove warm-ups</button>` : '';
+  return `<section class="card entry${pos ? ` ss${pos.first ? ' ss-first' : ''}${pos.last ? ' ss-last' : ''}` : ''}" data-entry="${en.id}">
     <div class="entry-head">
       <button class="entry-name" data-act="open" data-screen="exercise" data-id="${en.exId}">${esc(e.name)}</button>
       <button class="chip" data-act="rest-sheet" data-ex="${en.exId}" aria-label="Rest timer">${icon('timer', 14)}${e.rest ? fmtClock(e.rest) : 'Off'}</button>
       <button class="icon-btn" data-act="remove-entry" aria-label="Remove exercise">${icon('x', 18)}</button>
     </div>
     ${sug ? `<div class="sug sug-${sug.mode}">${icon(sugIcon[sug.mode] || 'chev', 15)}<span>${sug.text}</span></div>` : ''}
+    ${warmBtn}
     <div class="set-grid set-head t-${t}"><span>Set</span><span>Last time</span>${cols.map(c => `<span>${c}</span>`).join('')}<span></span></div>
     ${en.sets.map((s, j) => setRow(t, en, s, j, prev, targets, w.id)).join('')}
     <div class="entry-foot">
@@ -994,8 +1083,8 @@ function setCell(f, value, placeholder, need, label) {
 
 function setRow(t, en, s, j, prev, targets, wid) {
   const h = hintFor(en, j, targets, wid);
-  const burn = isBurn(s);
-  const p = (burn ? (lastSession(en.exId, wid, true) || []) : prev)[kindIndex(en, j)];
+  const burn = isBurn(s), kind = setKind(s);
+  const p = (kind !== 'work' ? (lastSession(en.exId, wid, kind) || []) : prev)[kindIndex(en, j)];
   const missing = s.done && setMissing(t, s);
   let inputs;
   if (burn) {
@@ -1015,8 +1104,8 @@ function setRow(t, en, s, j, prev, targets, wid) {
     inputs = setCell('lb', num(s.lb), lbPh, missing && t === 'weight' && (s.lb === '' || s.lb == null), 'Weight')
       + setCell('reps', num(s.reps), num(h.reps), missing && !(+s.reps > 0), 'Reps');
   }
-  return `<div class="set-grid set t-${t} ${s.done ? 'done' : ''} ${s.pr ? 'pr' : ''} ${burn ? 'burn' : ''}" data-set="${s.id}">
-    <span class="set-no"${burn ? ' aria-label="Burn set"' : ''}>${setLabel(en, j)}</span>
+  return `<div class="set-grid set t-${t} ${s.done ? 'done' : ''} ${s.pr ? 'pr' : ''} ${kind === 'warm' ? 'warm' : ''}" data-set="${s.id}">
+    <span class="set-no"${kind === 'warm' ? ' aria-label="Warm-up set"' : ''}>${setLabel(en, j)}</span>
     <span class="prev">${p ? fmtSetShort(t, p) : '—'}</span>
     ${inputs}
     <button class="check" data-act="toggle-set" aria-label="${s.done ? 'Undo set' : 'Complete set'}">${s.pr ? '<b>PR</b>' : icon('check', 18)}</button>
@@ -1037,9 +1126,9 @@ function viewWorkoutDetail(id, opts = {}) {
     </div>
     ${w.entries.map(en => {
       const t = exType(en.exId);
-      return `<div class="card d-entry"><button class="d-entry-name" data-act="open" data-screen="exercise" data-id="${en.exId}">${esc(exName(en.exId))}</button>
+      return `<div class="card d-entry${en.ss ? ' ss' : ''}">${en.ss && ssPos(w.entries, w.entries.indexOf(en))?.first ? `<div class="ss-tag">${icon('link', 12)} Superset</div>` : ''}<button class="d-entry-name" data-act="open" data-screen="exercise" data-id="${en.exId}">${esc(exName(en.exId))}</button>
         ${(() => { const d = { ...en, sets: en.sets.filter(s => s.done) };
-          return d.sets.map((s, i) => `<div class="d-set"><span class="n${isBurn(s) ? ' burn-text' : ''}">${setLabel(d, i)}</span><span>${fmtSetLong(t, s)}</span>${s.pr ? '<span class="badge">PR</span>' : ''}</div>`).join(''); })()}</div>`;
+          return d.sets.map((s, i) => `<div class="d-set"><span class="n${isBurn(s) ? ' burn-text' : isWarm(s) ? ' faint' : ''}">${setLabel(d, i)}</span><span>${fmtSetLong(t, s)}</span>${s.pr ? '<span class="badge">PR</span>' : ''}</div>`).join(''); })()}</div>`;
     }).join('')}
     <div class="stack">
       <button class="btn block" data-act="save-as-routine" data-id="${w.id}">Save as routine</button>
@@ -1132,13 +1221,13 @@ function viewRoutine() {
   return `${topBar(r.id ? 'Edit routine' : 'New routine', `<button class="btn primary sm" data-act="save-routine">Save</button>`)}
     <label class="field"><span>Name</span><input class="input" data-bind="r-name" value="${esc(r.name)}" placeholder="e.g. Push Day"></label>
     <div class="section-head"><h2>Exercises</h2></div>
-    ${r.items.length ? `<div class="card list">${r.items.map((it, i) => `<div class="r-item" data-i="${i}">
+    ${r.items.length ? `<div class="card list r-list">${r.items.map((it, i) => `<div class="r-item${it.ss ? ' ss' : ''}" data-i="${i}">
         <div class="r-top"><div class="r-name">${esc(exName(it.exId))}</div>
           <button class="icon-btn" data-act="r-remove" aria-label="Remove">${icon('x', 18)}</button></div>
         <div class="r-ctrl">
           <div class="stepper"><button class="icon-btn" data-act="r-sets" data-d="-1" aria-label="Fewer sets">${icon('minus', 18)}</button><span>${it.sets} set${it.sets > 1 ? 's' : ''}</span><button class="icon-btn" data-act="r-sets" data-d="1" aria-label="More sets">${icon('plus', 18)}</button></div>
           <div class="row" style="gap:2px"><button class="icon-btn" data-act="r-move" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up', 18)}</button><button class="icon-btn" data-act="r-move" data-d="1" ${i === r.items.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down', 18)}</button></div>
-        </div></div>`).join('')}</div>` : `<div class="empty">No exercises yet.</div>`}
+        </div></div>${i < r.items.length - 1 ? ssJoin(r.items, i, 'r-ss') : ''}`).join('')}</div>` : `<div class="empty">No exercises yet.</div>`}
     <div class="stack">
       <button class="btn block" data-act="pick-ex" data-for="routine">${icon('plus')} Add exercise</button>
       ${r.id ? `<button class="btn ghost danger-text block" data-act="delete-routine">Delete routine</button>` : ''}
@@ -1205,7 +1294,7 @@ function viewExercise(id, opts = {}) {
     ${sess.length ? `<div class="section-head"><h2>History</h2></div><div class="card list">${sess.slice().reverse().slice(0, 30).map(s => `
       <button class="row-item" data-act="open" data-screen="workout" data-id="${s.w.id}"><div style="min-width:0">
         <div class="small muted">${dateLabel(s.at)}</div>
-        <div class="clamp">${s.all.map(z => isBurn(z) ? '<span class="burn-text">Burn</span>' : fmtSetShort(t, z) + (z.pr ? ' ★' : '')).join(' · ')}</div></div>${icon('chev', 18)}</button>`).join('')}</div>` : ''}`;
+        <div class="clamp">${s.all.filter(z => !isWarm(z)).map(z => isBurn(z) ? '<span class="burn-text">Burn</span>' : fmtSetShort(t, z) + (z.pr ? ' ★' : '')).join(' · ')}</div></div>${icon('chev', 18)}</button>`).join('')}</div>` : ''}`;
 }
 
 let exDraft = null;
@@ -1642,7 +1731,40 @@ function viewFood() {
         <span style="min-width:0"><span class="clamp block">${esc(m.name)}${m.unit ? ` <span class="muted">· ${esc(fmtAmount(m.qty, m.unit))}</span>` : (+m.qty || 1) !== 1 ? ` <span class="muted">× ${fmtQty(m.qty)}</span>` : ''}</span>
           <small class="faint">${timeOfDay(m.at)}</small></span>
         <span class="meta"><b class="text">${fmtNum(mealKcal(m))}</b>&nbsp;kcal · ${fmtNum(mealProtein(m))} g</span></button>`).join('')}</div>`
-      : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}`;
+      : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}
+    ${weekFoodHTML(tg)}`;
+}
+
+/** The 7 days before today: a calorie bar per day (tap to open that day) and averages. */
+function weekFoodHTML(tg) {
+  const today = startOfDay(Date.now());
+  const days = Array.from({ length: 7 }, (_, k) => startOfDay(shiftDays(today, k - 7)));
+  const by = new Map(days.map(d => [d, { kcal: 0, protein: 0, water: 0, food: false, wet: false }]));
+  for (const m of S.all('meals')) { const x = by.get(startOfDay(m.at)); if (x) { x.kcal += mealKcal(m); x.protein += mealProtein(m); x.food = true; } }
+  for (const w of S.all('water')) { const x = by.get(startOfDay(w.at)); if (x) { x.water += +w.oz || 0; x.wet = true; } }
+  const vals = days.map(d => by.get(d));
+  const fed = vals.filter(v => v.food), wet = vals.filter(v => v.wet);
+  if (!fed.length && !wet.length) return '';
+  const avg = (arr, k) => (arr.length ? arr.reduce((n, v) => n + v[k], 0) / arr.length : null);
+  const aK = avg(fed, 'kcal'), aP = avg(fed, 'protein'), aW = avg(wet, 'water');
+  const top = Math.max(1, ...vals.map(v => v.kcal), tg ? tg.kcal * 1.15 : 0);
+  const stat = (v, unit, label, goal) => `<div><b>${v == null ? '—' : fmtNum(v)}</b><span>${label}${goal ? ` <i>of ${fmtNum(goal)}</i>` : ''}</span></div>`;
+  return `<div class="section-head"><h2>Last 7 days</h2></div>
+    <div class="card pad week-food">
+      <div class="wf-bars">
+        ${tg ? `<i class="wf-goal" style="bottom:calc(18px + (100% - 18px) * ${(tg.kcal / top).toFixed(3)})"></i>` : ''}
+        ${days.map((d, k) => { const v = vals[k];
+          return `<button class="wf-day" data-act="food-goto" data-t="${d}" aria-label="${dateLabel(d)}: ${fmtNum(v.kcal)} kcal">
+            <span class="wf-col"><i class="${tg && v.kcal > tg.kcal ? 'over' : ''}" style="height:${(v.kcal / top * 100).toFixed(1)}%"></i></span>
+            <small>${new Date(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</small></button>`; }).join('')}
+      </div>
+      <div class="wf-avg">
+        ${stat(aK, 'kcal', 'avg kcal', tg && tg.kcal)}
+        ${stat(aP, 'g', 'avg protein g', tg && tg.protein)}
+        ${stat(aW, 'oz', 'avg water oz', waterGoal())}
+      </div>
+      <p class="faint small" style="margin:8px 0 0">Averages of the days you logged (${fed.length} of 7), not counting today. Tap a day to see it.</p>
+    </div>`;
 }
 
 // --- water ---
@@ -1683,7 +1805,7 @@ function renderWaterSheet() {
 function openFoodAdd() {
   openSheet(`<div class="sheet-head"><input id="food-q" class="input" placeholder="Search foods (milk, eggs, rice…)" autocomplete="off" enterkeyhint="search">
     <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
-    <div class="food-add-btns"><button class="btn sm" data-act="food-form" data-mode="quick">${icon('plus', 16)} Quick add</button>
+    <div class="food-add-btns"><button class="btn sm" data-act="scan-open">${icon('barcode', 16)} Scan</button><button class="btn sm" data-act="food-form" data-mode="quick">${icon('plus', 16)} Quick add</button>
       <button class="btn sm" data-act="food-form" data-mode="new">${icon('plus', 16)} New food</button></div>
     <div class="sheet-body" id="food-list"></div>`, { kind: 'food-add' }, 'top');
   renderFoodList('');
@@ -1694,7 +1816,7 @@ function renderFoodList(q) {
   const qq = q.trim().toLowerCase();
   const saved = S.all('foods');
   let h = '';
-  const savedRow = f => `<button class="pick-item" data-act="food-pick" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g</small></button>`;
+  const savedRow = f => `<button class="pick-item" data-act="food-pick" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g${perText(f)}</small></button>`;
   const dbRow = f => { const u = f.unitOrder[0], g = f.units[u];
     return `<button class="pick-item" data-act="food-db" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span><small>${fmtNum(f.kcal * g / 100)} kcal · ${fmtNum(f.protein * g / 100, 1)} g / ${esc(fmtAmount(1, u))}</small></button>`; };
   if (!qq) {
@@ -1729,7 +1851,7 @@ function recentFoods(n = 12) {
   for (const m of S.all('meals').sort((a, b) => b.at - a.at)) {
     const key = m.dbId ? 'db:' + m.dbId : m.foodId ? 'f:' + m.foodId : null;
     if (!key || seen.has(key)) continue;
-    if (m.dbId && !FOOD_BY_ID[m.dbId]) continue;
+    if (m.dbId && !unitFood(m.dbId)) continue;
     const food = m.foodId ? S.get('foods', m.foodId) : null;
     if (m.foodId && (!food || food.deleted)) continue;
     seen.add(key);
@@ -1744,7 +1866,7 @@ function addMeal(name, kcal1, protein1, foodId = null) {
 }
 
 // --- everyday foods: amount + unit ---
-const NO_PLURAL = new Set(['g', 'oz', 'fl', 'tbsp', 'tsp', 'medium', 'small', 'large', 'half', 'shrimp']);
+const NO_PLURAL = new Set(['g', 'ml', 'oz', 'fl', 'tbsp', 'tsp', 'medium', 'small', 'large', 'half', 'shrimp']);
 function plural(w) {
   if (NO_PLURAL.has(w)) return w;
   if (/[^aeiou]y$/.test(w)) return w.slice(0, -1) + 'ies';
@@ -1757,25 +1879,31 @@ function fmtAmount(q, unit) {
   const [first, ...rest] = String(unit).split(' ');
   return `${fmtQty(q)} ${q === 1 || q < 1 ? unit : [plural(first), ...rest].join(' ')}`;
 }
-const isMeasure = u => ['g', 'oz', 'fl oz', 'tbsp', 'tsp'].includes(u) || u === 'cup' || u.startsWith('cup ');
+const isMeasure = u => ['g', 'ml', 'oz', 'fl oz', 'tbsp', 'tsp'].includes(u) || u === 'cup' || u.startsWith('cup ');
+/** A food measured in units: a built-in everyday food, or a scanned food saved in My foods. */
+function unitFood(id) {
+  if (FOOD_BY_ID[id]) return FOOD_BY_ID[id];
+  const f = id && S.get('foods', id);
+  return f && !f.deleted && f.per100 && f.units ? { id: f.id, name: f.name, kcal: f.per100.kcal, protein: f.per100.protein, units: f.units, unitOrder: f.unitOrder, scanned: true } : null;
+}
 // +/− step per unit: measures in fractions, countable things (eggs, slices…) one at a time. Typing allows any amount.
-const unitStep = u => (u === 'g' ? 10 : u === 'oz' || u === 'fl oz' ? 1 : u === 'cup' || u.startsWith('cup ') ? 0.25
-  : ['tbsp', 'tsp', 'medium', 'small', 'large', 'half'].includes(u) ? 0.5 : 1);
+const unitStep = u => (u === 'g' || u === 'ml' ? 10 : u === 'oz' || u === 'fl oz' ? 1 : u === 'cup' || u.startsWith('cup ') ? 0.25
+  : ['tbsp', 'tsp', 'medium', 'small', 'large', 'half', 'serving', 'package'].includes(u) ? 0.5 : 1);
 const dbPer = (f, unit) => ({ kcal1: Math.round(f.kcal * f.units[unit] * 100) / 10000, protein1: Math.round(f.protein * f.units[unit] * 100) / 10000 });
 /** The amount and unit last logged for an everyday food, else 1 of its first unit. */
 function lastAmount(dbId) {
   const m = S.all('meals').filter(x => x.dbId === dbId).sort((a, b) => b.at - a.at)[0];
-  const f = FOOD_BY_ID[dbId];
-  return m && f.units[m.unit] ? { qty: +m.qty, unit: m.unit } : { qty: f.unitOrder[0] === 'g' ? 100 : 1, unit: f.unitOrder[0] };
+  const f = unitFood(dbId);
+  return m && f.units[m.unit] ? { qty: +m.qty, unit: m.unit } : { qty: ['g', 'ml'].includes(f.unitOrder[0]) ? 100 : 1, unit: f.unitOrder[0] };
 }
 function addDbMeal(dbId, qty, unit) {
-  const f = FOOD_BY_ID[dbId];
+  const f = unitFood(dbId);
   S.put('meals', { at: foodStamp(), name: f.name, qty, unit, dbId, ...dbPer(f, unit) });
 }
 /** Panel to pick an amount: for a new everyday food (dbId) or an already logged one (mealId). */
 function openAmountSheet({ dbId, mealId }) {
   const m = mealId ? S.get('meals', mealId) : null;
-  const id = m ? m.dbId : dbId, f = FOOD_BY_ID[id];
+  const id = m ? m.dbId : dbId, f = unitFood(id);
   if (!f) return;
   const start = m ? { qty: +m.qty || 1, unit: f.units[m.unit] ? m.unit : f.unitOrder[0] } : lastAmount(id);
   let timeVal = '';
@@ -1795,15 +1923,144 @@ function openAmountSheet({ dbId, mealId }) {
         <button class="btn primary big block" data-act="amt-save">${m ? 'Save' : `${icon('plus', 18)} Add to ${foodDayT() === startOfDay(Date.now()) ? 'today' : dateLabel(foodDayT())}`}</button>
         ${m ? '<button class="btn ghost danger-text block" data-act="fe-delete">Delete</button>' : ''}
       </div>
-      <p class="faint small" style="margin:6px 2px 0">Typical values; brands vary a little.</p>
+      <p class="faint small" style="margin:6px 2px 0">${f.scanned ? 'From the package label (Open Food Facts). Saved in My foods.' : 'Typical values; brands vary a little.'}</p>
     </div>`, { kind: 'amount', dbId: id, mealId: m ? m.id : null, id: m ? m.id : null, qty: start.qty, unit: start.unit, time: timeVal }, 'top');
   updateAmountTotal();
 }
 function updateAmountTotal() {
   const st = sheetState, el = document.getElementById('amt-total');
   if (!st || st.kind !== 'amount' || !el) return;
-  const f = FOOD_BY_ID[st.dbId], q = +st.qty || 0, p = dbPer(f, st.unit);
+  const f = unitFood(st.dbId), q = +st.qty || 0, p = dbPer(f, st.unit);
   el.innerHTML = `<b>${fmtNum(q * p.kcal1)}</b> kcal · <b>${fmtNum(q * p.protein1, 1)}</b> g protein`;
+}
+
+// --- barcode scanning: camera → barcode → Open Food Facts → amount panel (saved to My foods) ---
+let scan = null; // { stream, timer, last, lastAt, busy }
+function openScanSheet() {
+  openSheet(`<div class="sheet-head"><div class="bar-title" style="flex:1">Scan a barcode</div>
+      <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
+    <div class="sheet-body sheet-pad">
+      <div class="scan-box"><video id="scan-video" playsinline muted autoplay></video><i class="scan-frame"></i></div>
+      <p class="muted small scan-status" id="scan-status">Starting the camera…</p>
+      <div class="water-add-row" style="margin-top:12px">
+        <input class="input" id="scan-code" inputmode="numeric" placeholder="Or type the numbers under the bars" autocomplete="off">
+        <button class="btn primary" data-act="scan-lookup">Look up</button>
+      </div>
+    </div>`, { kind: 'scan', onClose: stopScan }, 'top');
+  startScan();
+}
+const scanStatus = html => { const el = document.getElementById('scan-status'); if (el) el.innerHTML = html; };
+async function startScan() {
+  stopScan();
+  const video = document.getElementById('scan-video');
+  if (!video) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanStatus('The camera isn’t available here. Type the barcode number instead.'); return; }
+  const me = scan = { stream: null, timer: 0, last: '', lastAt: 0, busy: false };
+  try {
+    me.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch {
+    if (scan === me) scanStatus('Couldn’t open the camera. Allow camera access for Gym Log, or type the barcode number instead.');
+    return;
+  }
+  if (scan !== me || !document.getElementById('scan-video')) { me.stream.getTracks().forEach(t => t.stop()); return; }
+  video.srcObject = me.stream;
+  try { await video.play(); } catch {}
+  scanStatus('Hold the barcode inside the box, lines going up and down.');
+  const det = await nativeDetector();
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const tick = async () => {
+    if (scan !== me) return;
+    let code = null;
+    if (video.readyState >= 2 && video.videoWidth) {
+      try {
+        if (det) { const r = await det.detect(video); code = r[0] && r[0].rawValue; }
+        else {
+          const vw = video.videoWidth, vh = video.videoHeight, sc = Math.min(1, 1280 / vw);
+          canvas.width = Math.round(vw * sc); canvas.height = Math.round(vh * sc);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          code = scanCanvas(ctx, canvas.width, canvas.height);
+        }
+      } catch {}
+    }
+    if (scan !== me) return;
+    // our own reader must see the same number twice in a row; the built-in one is trusted at once
+    if (code && (det || (code === me.last && Date.now() - me.lastAt < 2000))) { stopScan(); lookupBarcode(code); return; }
+    if (code) { me.last = code; me.lastAt = Date.now(); }
+    me.timer = setTimeout(tick, det ? 150 : 90);
+  };
+  tick();
+}
+function stopScan() {
+  if (!scan) return;
+  clearTimeout(scan.timer);
+  if (scan.stream) scan.stream.getTracks().forEach(t => t.stop());
+  scan = null;
+}
+/** A barcode as typed or read: digits only; 12-digit UPC codes get the leading 0 of EAN-13. */
+function cleanBarcode(v) {
+  const d = String(v || '').replace(/\D/g, '');
+  return d.length === 12 ? '0' + d : d;
+}
+async function lookupBarcode(raw) {
+  const code = cleanBarcode(raw);
+  if (!/^\d{8}$|^\d{13}$/.test(code)) { toast('That doesn’t look like a barcode number'); return; }
+  const mine = S.all('foods').find(f => f.barcode === code && unitFood(f.id));
+  if (mine) { openAmountSheet({ dbId: mine.id }); return; }
+  scanStatus(`Looking up ${code}…`);
+  let p = null;
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+    const fields = 'product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,product_quantity,quantity';
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${fields}`, { signal: ctl.signal });
+    clearTimeout(t);
+    const j = res.ok ? await res.json() : null;
+    p = j && j.status === 1 ? j.product : null;
+  } catch {
+    if (sheetState && sheetState.kind === 'scan') scanStatus('Couldn’t reach the food database. Check your connection and try again.');
+    else toast('Couldn’t reach the food database');
+    return;
+  }
+  const food = p && foodFromOFF(p, code);
+  if (!food) {
+    const msg = `${p ? 'Found it, but it has no calorie info' : `Barcode ${code} isn’t in the food database yet`}. <button class="link-btn" data-act="food-form" data-mode="new" data-name="${esc(p ? offName(p) : '')}">Enter it yourself</button> or <button class="link-btn" data-act="scan-open">scan again</button>.`;
+    if (!sheetState || sheetState.kind !== 'scan') openScanSheet();
+    scanStatus(msg);
+    return;
+  }
+  const saved = S.put('foods', { ...food, lastUsed: Date.now(), uses: 0 });
+  openAmountSheet({ dbId: saved.id });
+}
+/** " / serving" or " / 100 g" for scanned foods (their numbers are per that unit). */
+const perText = f => (f.per100 && f.unitOrder ? ` / ${['g', 'ml'].includes(f.unitOrder[0]) ? '100 ' + f.unitOrder[0] : f.unitOrder[0]}` : '');
+/** "Brand Product", leaving the brand out when the name already has it or it's a long company name. */
+const offName = p => {
+  const name = String(p.product_name_en || p.product_name || '').trim();
+  let brand = String(p.brands || '').split(',')[0].trim();
+  if (brand === brand.toUpperCase()) brand = brand.toLowerCase().replace(/(^|[\s-])\w/g, c => c.toUpperCase());
+  const low = name.toLowerCase();
+  const has = brand.toLowerCase().split(/[^a-z0-9]+/).some(w => w.length >= 4 && low.includes(w));
+  if (!name) return brand || 'Scanned food';
+  return brand && !has && brand.length <= 24 ? `${brand} ${name}` : name;
+};
+/** Open Food Facts product → a saved food measured per 100 g (or ml), with serving/package units. */
+function foodFromOFF(p, code) {
+  const n = p.nutriments || {}, num = v => (v === '' || v == null ? NaN : Number(v));
+  const sq = num(p.serving_quantity), pq = num(p.product_quantity);
+  let kcal = num(n['energy-kcal_100g']), protein = num(n.proteins_100g);
+  if (!(kcal >= 0)) { const kj = num(n['energy-kj_100g'] ?? n.energy_100g); if (kj >= 0) kcal = kj / 4.184; }
+  if (!(kcal >= 0) && sq > 0 && num(n['energy-kcal_serving']) >= 0) kcal = num(n['energy-kcal_serving']) * 100 / sq;
+  if (!(protein >= 0) && sq > 0 && num(n.proteins_serving) >= 0) protein = num(n.proteins_serving) * 100 / sq;
+  if (!(kcal >= 0)) return null;
+  const liquid = /\b(ml|cl|l|fl\.? ?oz)\b/i.test(`${p.serving_size || ''} ${p.quantity || ''}`);
+  // serving first when the label has one, else grams; the whole package is an option, never the default
+  const units = {}, unitOrder = [];
+  if (sq > 0) { units.serving = sq; unitOrder.push('serving'); }
+  if (liquid) { units['fl oz'] = 29.5735; units.ml = 1; unitOrder.push('fl oz', 'ml'); } else { units.g = 1; units.oz = 28.3495; unitOrder.push('g', 'oz'); }
+  if (pq > 0 && (!(sq > 0) || pq > sq * 1.2)) { units.package = pq; unitOrder.push('package'); }
+  const per100 = { kcal: Math.round(kcal * 10) / 10, protein: Math.round((protein >= 0 ? protein : 0) * 10) / 10 };
+  const g0 = units[unitOrder[0]] * (unitOrder[0] === 'g' || unitOrder[0] === 'ml' ? 100 : 1);
+  return { name: offName(p), barcode: code, per100, units, unitOrder,
+    kcal: Math.round(per100.kcal * g0 / 100), protein: Math.round(per100.protein * g0 / 10) / 10 };
 }
 
 // --- food form: quick add / new food / create / edit a saved food ---
@@ -1844,7 +2101,9 @@ function submitFoodForm() {
   let foodId = null;
   if (st.mode === 'edit') {
     const f = S.get('foods', st.id);
-    if (f) S.put('foods', { ...f, name, kcal: k, protein: p });
+    const u0 = f && f.per100 && f.units ? f.unitOrder[0] : null; // scanned: the numbers are per first unit (per 100 g for g/ml)
+    const g0 = u0 ? f.units[u0] * (u0 === 'g' || u0 === 'ml' ? 100 : 1) : 0;
+    if (f) S.put('foods', { ...f, name, kcal: k, protein: p, ...(g0 ? { per100: { kcal: Math.round(k * 1000 / g0) / 10, protein: Math.round(p * 1000 / g0) / 10 } } : {}) });
   } else if (d.save) {
     const dup = S.all('foods').find(f => f.name.toLowerCase() === name.toLowerCase());
     foodId = S.put('foods', { ...(dup || {}), name, kcal: k, protein: p }).id;
@@ -1899,7 +2158,7 @@ function viewFoods() {
   return `${topBar('My foods', `<button class="btn ghost sm" data-act="food-form" data-mode="create">${icon('plus', 18)} New</button>`)}
     ${foods.length ? `<div class="card list">${foods.map(f => `
       <button class="row-item" data-act="food-form" data-mode="edit" data-id="${f.id}"><span class="clamp">${esc(f.name)}</span>
-        <span class="meta">${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g ${icon('chev', 18)}</span></button>`).join('')}</div>`
+        <span class="meta">${fmtNum(f.kcal)} kcal · ${fmtNum(f.protein)} g${perText(f)} ${icon('chev', 18)}</span></button>`).join('')}</div>`
       : '<div class="empty">Save foods and meals you eat often, like “Protein shake” or “Chicken &amp; rice”. Then add them from the Nutrition tab in one tap.</div>'}`;
 }
 
@@ -2046,7 +2305,7 @@ function updateSyncCard() {
 // ---------- app updates ----------
 // version.json is always fetched live (the offline layer never caches it). If it names a newer
 // version than this code, show an "Update available" banner; tapping it downloads fresh files and reloads.
-const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/seed.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'manifest.webmanifest'];
+const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/seed.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'js/barcode.js', 'manifest.webmanifest'];
 let updateInfo = null;      // { version } when a newer version is published
 let updating = false;
 let lastUpdateCheck = 0;
@@ -2188,6 +2447,7 @@ const ACTIONS = {
   // food
   'food-day': el => { foodDay = Math.min(startOfDay(Date.now()), startOfDay(shiftDays(foodDayT(), Number(el.dataset.d)))); render(); },
   'food-today': () => { foodDay = null; render(); },
+  'food-goto': el => { foodDay = startOfDay(Number(el.dataset.t)); render(true); },
   'food-add': () => openFoodAdd(),
   'progress-order': () => openProgressOrder(),
   'po-reset': () => { S.setSettings({ progressOrder: null, progressHidden: null }); renderProgressOrder(); },
@@ -2215,6 +2475,7 @@ const ACTIONS = {
   'food-pick': el => {
     const f = S.get('foods', el.dataset.id);
     if (!f) return;
+    if (unitFood(f.id)) { openAmountSheet({ dbId: f.id }); return; } // scanned foods: pick the amount
     addMeal(f.name, f.kcal, f.protein, f.id);
     closeSheet(); render();
     toast(`Added ${f.name}`);
@@ -2228,11 +2489,18 @@ const ACTIONS = {
     sheetState = null; closeSheet();
     if (await confirmBox('Delete this food?', 'It’s removed from My foods. Days you already logged keep it.', 'Delete', true)) { S.remove('foods', id); render(); }
   },
-  'food-entry': el => { const m = S.get('meals', el.dataset.id); if (m && m.dbId && FOOD_BY_ID[m.dbId]) openAmountSheet({ mealId: m.id }); else openMealSheet(el.dataset.id); },
+  'food-entry': el => { const m = S.get('meals', el.dataset.id); if (m && m.dbId && unitFood(m.dbId)) openAmountSheet({ mealId: m.id }); else openMealSheet(el.dataset.id); },
   'food-db': el => openAmountSheet({ dbId: el.dataset.id }),
+  'scan-open': () => openScanSheet(),
+  'scan-lookup': () => {
+    const v = document.getElementById('scan-code')?.value || '';
+    if (!cleanBarcode(v)) { toast('Type the numbers under the barcode'); return; }
+    stopScan();
+    lookupBarcode(v);
+  },
   'food-recent': el => {
     const m = S.get('meals', el.dataset.id);
-    if (!m || !FOOD_BY_ID[m.dbId]) return;
+    if (!m || !unitFood(m.dbId)) return;
     addDbMeal(m.dbId, +m.qty, m.unit);
     closeSheet(); render();
     toast(`Added ${m.name} · ${fmtAmount(m.qty, m.unit)}`);
@@ -2249,10 +2517,10 @@ const ACTIONS = {
   'amt-unit': el => {
     const st = sheetState;
     if (!st || st.kind !== 'amount' || st.unit === el.dataset.u) return;
-    const f = FOOD_BY_ID[st.dbId], u = el.dataset.u, step = unitStep(u);
+    const f = unitFood(st.dbId), u = el.dataset.u, step = unitStep(u);
     // Switching between sizes or pieces (2 medium -> 2 large bananas) keeps the count.
     // Switching to or from a measure (cup, tbsp, g...) keeps about the same amount of food.
-    if (isMeasure(st.unit) || isMeasure(u)) {
+    if (f.scanned || isMeasure(st.unit) || isMeasure(u)) {
       const grams = (+st.qty || 0) * f.units[st.unit];
       st.qty = Math.max(step, Math.round(grams / f.units[u] / step) * step);
       st.qty = Math.round(st.qty * 100) / 100;
@@ -2267,7 +2535,7 @@ const ACTIONS = {
     if (!st || st.kind !== 'amount') return;
     const q = +st.qty;
     if (!(q > 0)) { toast('Enter an amount'); return; }
-    const f = FOOD_BY_ID[st.dbId];
+    const f = unitFood(st.dbId);
     if (st.mealId) {
       const m = S.get('meals', st.mealId);
       if (!m) return;
@@ -2364,11 +2632,23 @@ const ACTIONS = {
     const fresh = recomputePRs(w, en.exId);
     S.put('workouts', w);
     const e = ex(en.exId);
-    if (e && e.rest > 0) startRest(e.rest, e.name);
-    if (setMissing(t, s)) toast('Rest started. Tap the boxes to add your numbers.');
+    // Supersets: no rest until the last exercise of the group; then rest for the longest of them.
+    const i = w.entries.indexOf(en), pos = ssPos(w.entries, i);
+    let rested = false, nextUp = null;
+    if (isWarm(s)) {
+      if (e && e.rest > 0) { startRest(Math.min(60, e.rest), e.name); rested = true; } // warm-ups: a short breather
+    } else if (pos && !pos.last) {
+      nextUp = w.entries[i + 1];
+    } else {
+      const restFor = pos ? Math.max(...pos.members.map(m => (ex(m.exId) || {}).rest || 0)) : e && e.rest;
+      if (restFor > 0) { startRest(restFor, pos ? 'Superset' : e.name); rested = true; }
+    }
+    if (nextUp) toast(`Superset: now ${exName(nextUp.exId)}`);
+    else if (setMissing(t, s)) toast(rested ? 'Rest started. Tap the boxes to add your numbers.' : 'Tap the boxes to add your numbers.');
     else if (fresh) toast('New personal record!', 'gold');
     checkGoals();
     render();
+    if (nextUp) requestAnimationFrame(() => document.querySelector(`[data-entry="${nextUp.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   },
   'edit-set': el => {
     const w = activeWorkout();
@@ -2394,10 +2674,35 @@ const ACTIONS = {
     while (at > 0 && isBurn(en.sets[at - 1])) at--;
     en.sets.splice(at, 0, newSet()); S.put('workouts', w); render();
   },
+  'add-warmup': el => {
+    const w = activeWorkout(); const { en } = findSet(w, el);
+    if (!en) return;
+    const e = ex(en.exId) || {};
+    const W = workingWeight(en, w.id);
+    const plan = W > 0 ? warmupPlan(e, W) : [];
+    const sets = plan.length ? plan.map(p => ({ ...newSet('warm'), lb: p.lb, reps: p.reps })) : [newSet('warm')];
+    en.sets.unshift(...sets);
+    S.put('workouts', w); render();
+    if (!plan.length) toast(W > 0 ? 'Light enough already. Added one warm-up set.' : 'Added a warm-up set. Tap the boxes to fill it in.');
+  },
+  'remove-warmup': el => {
+    const w = activeWorkout(); const { en } = findSet(w, el);
+    if (!en) return;
+    en.sets = en.sets.filter(x => !isWarm(x) || x.done);
+    if (!en.sets.length) en.sets.push(newSet());
+    S.put('workouts', w); render();
+  },
+  'ss-toggle': el => {
+    const w = activeWorkout();
+    if (!w) return;
+    toggleSS(w.entries, +el.dataset.i);
+    S.put('workouts', w); render();
+  },
+  'r-ss': el => { toggleSS(routineDraft.items, +el.dataset.i); render(); },
   'add-burn': el => {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en) return;
-    en.sets.push(newSet(true)); S.put('workouts', w); render();
+    en.sets.push(newSet('burn')); S.put('workouts', w); render();
   },
   'remove-set': el => {
     const w = activeWorkout(); const { en } = findSet(w, el);
@@ -2408,7 +2713,7 @@ const ACTIONS = {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en) return;
     if (en.sets.some(s => s.done) && !(await confirmBox(`Remove ${exName(en.exId)}?`, 'Its logged sets will be removed from this workout.', 'Remove', true))) return;
-    w.entries = w.entries.filter(x => x !== en); S.put('workouts', w); render();
+    w.entries = normalizeSS(w.entries.filter(x => x !== en)); S.put('workouts', w); render();
   },
   'rest-sheet': el => openRestSheet(el.dataset.ex),
   'set-rest': el => {
@@ -2445,7 +2750,7 @@ const ACTIONS = {
     finishDay = dayFor(w.name, kept);
     if (!(await confirmBox('Finish workout?', notes.length ? `${notes.join(' and ')} will be left out.` : '', 'Finish', false, 'Cancel',
       `<div class="ss-label" style="margin-top:14px">What kind of day?</div>${dayChips(finishDay, 'pick-day')}`))) return;
-    w.entries = kept;
+    w.entries = normalizeSS(kept);
     if (finishDay) w.name = finishDay;
     // Forgot to tap Finish? If the last set was long ago, offer to end the workout there.
     const last = lastSetAt(w), idle = last ? Date.now() - last : 0;
@@ -2479,7 +2784,7 @@ const ACTIONS = {
   'save-as-routine': el => {
     const w = S.get('workouts', el.dataset.id);
     if (!w) return;
-    S.put('routines', { name: w.name, items: w.entries.map(en => ({ exId: en.exId, sets: Math.max(1, workSets(en.sets).length) })) });
+    S.put('routines', { name: w.name, items: normalizeSS(w.entries.map(en => ({ exId: en.exId, sets: Math.max(1, workSets(en.sets).length), ss: en.ss || null }))) });
     toast('Saved to your routines');
   },
   'edit-time': el => openTimeSheet(el.dataset.id),
@@ -2512,9 +2817,9 @@ const ACTIONS = {
     const i = +el.closest('[data-i]').dataset.i, j = i + Number(el.dataset.d);
     const a = routineDraft.items;
     if (j < 0 || j >= a.length) return;
-    [a[i], a[j]] = [a[j], a[i]]; render();
+    [a[i], a[j]] = [a[j], a[i]]; normalizeSS(a); render();
   },
-  'r-remove': el => { routineDraft.items.splice(+el.closest('[data-i]').dataset.i, 1); render(); },
+  'r-remove': el => { routineDraft.items.splice(+el.closest('[data-i]').dataset.i, 1); normalizeSS(routineDraft.items); render(); },
   'save-routine': () => {
     const r = routineDraft;
     r.name = r.name.trim();
