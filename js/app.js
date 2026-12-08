@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.16.0'; // keep in step with version.json when publishing
+const VERSION = '1.16.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1425,7 +1425,7 @@ function viewFood() {
 
 // --- water ---
 const WATER_GOAL = 75; // oz, until the owner sets their own
-const WATER_QUICK = [8, 16.9, 32];
+const WATER_QUICK = [8, 16.9, 26];
 const waterGoal = () => +(S.settings().food || {}).water || WATER_GOAL;
 const waterOn = t => { const d = startOfDay(t); return S.all('water').filter(w => startOfDay(w.at) === d).sort((a, b) => b.at - a.at); };
 const waterTotal = t => waterOn(t).reduce((n, w) => n + (+w.oz || 0), 0);
@@ -1447,7 +1447,7 @@ function renderWaterSheet() {
         <input class="input" id="water-oz" inputmode="decimal" placeholder="oz" aria-label="Ounces of water">
         <button class="btn primary" data-act="water-custom">${icon('plus', 18)} Add</button>
       </div>
-      <div class="chips" style="margin-top:10px">${[8, 12, 16.9, 20, 24, 32, 40].map(oz => `<button class="chip" data-act="water-add" data-oz="${oz}" data-stay="1">+${fmtNum(oz, 1)} oz</button>`).join('')}</div>
+      <div class="chips" style="margin-top:10px">${[8, 12, 16.9, 20, 26, 32, 40].map(oz => `<button class="chip" data-act="water-add" data-oz="${oz}" data-stay="1">+${fmtNum(oz, 1)} oz</button>`).join('')}</div>
       <div class="section-head"><h2 class="water-total">${fmtNum(waterTotal(foodDayT()), 1)} of ${fmtNum(waterGoal())} oz</h2></div>
       ${list.length ? `<div class="card list">${list.map(w => `<div class="row-item"><span>${fmtNum(w.oz, 1)} oz <small class="faint">· ${timeOfDay(w.at)}</small></span>
         <button class="icon-btn" data-act="water-del" data-id="${w.id}" aria-label="Remove">${icon('x', 18)}</button></div>`).join('')}</div>`
@@ -2629,7 +2629,7 @@ const TOUR_STEPS = [
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
-  { target: '.water-btns', title: 'Water', text: 'Tap <b>+8</b>, <b>+16.9</b> or <b>+32 oz</b> each time you drink. <b>More</b> takes any amount, lets you undo an entry and change your daily goal.', before: () => { foodDay = null; go('food'); } },
+  { target: '.water-btns', title: 'Water', text: 'Tap <b>+8</b>, <b>+16.9</b> or <b>+26 oz</b> each time you drink. <b>More</b> takes any amount, lets you undo an entry and change your daily goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.food-add', title: 'Add food in one tap', text: 'Search about 200 <b>everyday foods</b> (milk, eggs, banana, rice…) and pick the amount, like <b>2 cups</b> or <b>3 eggs</b>. Foods you had recently come back with the same amount in one tap. Save your own meals under <b>My foods</b>, or use <b>Quick add</b>.', before: () => { foodDay = null; go('food'); } },
   { target: () => document.querySelector('[data-bind="push"]')?.closest('.row-item'), title: 'Lock-screen alerts', text: 'Turn this on and your phone buzzes when rest is over, even when it’s locked or on silent.', before: () => go('settings') },
   { target: '#sync-card', title: 'Cloud sync', text: 'Sign in and your workouts sync between your phone and computer. Everything works offline too and catches up when you’re back online.', before: () => go('settings') },
