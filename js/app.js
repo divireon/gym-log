@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.15.2'; // keep in step with version.json when publishing
+const VERSION = '1.16.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1208,7 +1208,8 @@ function heatmap() {
     const n = days.get(k) || 0;
     cells += `<i class="hm l${Math.min(n, 2)}${k === today ? ' today' : ''}${k > today ? ' future' : ''}" title="${new Date(k).toDateString()}${n ? ` · ${n} session${n > 1 ? 's' : ''}` : ''}"></i>`;
   }
-  return `<div class="heatmap">${cells}</div><div class="hm-legend"><span>${new Date(first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><span>Sun–Sat columns</span><span>Today</span></div>`;
+  const labels = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(d => `<span class="hm-day">${d}</span>`).join('');
+  return `<div class="heatmap">${labels}${cells}</div><div class="hm-legend"><span>${new Date(first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><span>Each column is a week</span><span>Today</span></div>`;
 }
 
 function viewProgress() {
@@ -1376,15 +1377,16 @@ function foodStamp() {
   return d === startOfDay(now) ? now : d + (now - startOfDay(now));
 }
 
-function macroBar(label, have, want, unit, isProtein) {
+function macroBar(label, have, want, unit, kind = '') {
+  const isProtein = !!kind; // protein and water: more is fine, so "Goal hit" instead of "over"
   const frac = want > 0 ? Math.min(1, have / want) : 0;
   const left = want - have;
   const over = left < 0;
   const note = !want ? '' : isProtein
     ? (over || left === 0 ? 'Goal hit' : `${fmtNum(left)} ${unit} to go`)
     : (over ? `${fmtNum(-left)} over` : `${fmtNum(left)} left`);
-  return `<div class="fb ${over && !isProtein ? 'over' : ''} ${isProtein ? 'protein' : ''}">
-    <div class="fb-top"><span>${label}</span><span><b>${fmtNum(have)}</b>${want ? ` / ${fmtNum(want)}` : ''} ${unit}</span></div>
+  return `<div class="fb ${over && !isProtein ? 'over' : ''} ${kind}">
+    <div class="fb-top"><span>${label}</span><span><b>${fmtNum(have, kind === 'water' ? 1 : 0)}</b>${want ? ` / ${fmtNum(want)}` : ''} ${unit}</span></div>
     <div class="goal-bar"><i style="width:${(frac * 100).toFixed(1)}%"></i></div>
     ${note ? `<div class="muted small">${note}</div>` : ''}</div>`;
 }
@@ -1405,7 +1407,10 @@ function viewFood() {
       <span><b>Set your daily targets</b><small>Calories and protein, worked out from your height, age, weight and goal.</small></span>${icon('chev', 18)}</button>`}
     <div class="card pad food-sum">
       ${macroBar('Calories', kcal, tg ? tg.kcal : 0, 'kcal')}
-      ${macroBar('Protein', protein, tg ? tg.protein : 0, 'g', true)}
+      ${macroBar('Protein', protein, tg ? tg.protein : 0, 'g', 'protein')}
+      <div>${macroBar('Water', waterTotal(day), waterGoal(), 'oz', 'water')}
+        <div class="water-btns">${WATER_QUICK.map(oz => `<button class="chip" data-act="water-add" data-oz="${oz}">+${fmtNum(oz, 1)} oz</button>`).join('')}
+          <button class="chip" data-act="water-sheet">More</button></div></div>
     </div>
     <button class="btn primary big block food-add" data-act="food-add">${icon('plus', 20)} Add food</button>
     <div class="section-head"><h2>${day === today ? 'Today' : 'Eaten'}${list.length ? ` · ${list.length}` : ''}</h2>
@@ -1416,6 +1421,40 @@ function viewFood() {
           <small class="faint">${timeOfDay(m.at)}</small></span>
         <span class="meta"><b class="text">${fmtNum(mealKcal(m))}</b>&nbsp;kcal · ${fmtNum(mealProtein(m))} g</span></button>`).join('')}</div>`
       : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}`;
+}
+
+// --- water ---
+const WATER_GOAL = 75; // oz, until the owner sets their own
+const WATER_QUICK = [8, 16.9, 32];
+const waterGoal = () => +(S.settings().food || {}).water || WATER_GOAL;
+const waterOn = t => { const d = startOfDay(t); return S.all('water').filter(w => startOfDay(w.at) === d).sort((a, b) => b.at - a.at); };
+const waterTotal = t => waterOn(t).reduce((n, w) => n + (+w.oz || 0), 0);
+function addWater(oz) {
+  S.put('water', { at: foodStamp(), oz: Math.round(oz * 10) / 10 });
+}
+function openWaterSheet() {
+  openSheet('', { kind: 'water', onClose: () => render() }, 'top');
+  renderWaterSheet();
+}
+function renderWaterSheet() {
+  const panel = sheetEl.querySelector('.sheet-panel');
+  if (!panel || !sheetState || sheetState.kind !== 'water') return;
+  const list = waterOn(foodDayT()), lb = latestBw();
+  panel.innerHTML = `<div class="sheet-head"><div class="bar-title" style="flex:1">Water · ${dateLabel(foodDayT())}</div>
+      <button class="btn ghost sm" data-act="close-sheet">Done</button></div>
+    <div class="sheet-body sheet-pad">
+      <div class="water-add-row">
+        <input class="input" id="water-oz" inputmode="decimal" placeholder="oz" aria-label="Ounces of water">
+        <button class="btn primary" data-act="water-custom">${icon('plus', 18)} Add</button>
+      </div>
+      <div class="chips" style="margin-top:10px">${[8, 12, 16.9, 20, 24, 32, 40].map(oz => `<button class="chip" data-act="water-add" data-oz="${oz}" data-stay="1">+${fmtNum(oz, 1)} oz</button>`).join('')}</div>
+      <div class="section-head"><h2 class="water-total">${fmtNum(waterTotal(foodDayT()), 1)} of ${fmtNum(waterGoal())} oz</h2></div>
+      ${list.length ? `<div class="card list">${list.map(w => `<div class="row-item"><span>${fmtNum(w.oz, 1)} oz <small class="faint">· ${timeOfDay(w.at)}</small></span>
+        <button class="icon-btn" data-act="water-del" data-id="${w.id}" aria-label="Remove">${icon('x', 18)}</button></div>`).join('')}</div>`
+        : '<div class="empty">No water logged yet.</div>'}
+      <label class="field" style="margin-top:18px"><span>Daily goal (oz)</span><input class="input" inputmode="numeric" data-bind="water-goal" value="${waterGoal()}"></label>
+      <p class="faint small" style="margin:0 2px;line-height:1.45">A common guide is about half your body weight in ounces${lb ? ` (about ${fmtNum(Math.round(lb / 2 / 5) * 5)} oz for you)` : ''}, plus 12–16 oz for each hour you train. Food and other drinks count toward it too.</p>
+    </div>`;
 }
 
 // --- add food: my foods list + quick add ---
@@ -1933,6 +1972,22 @@ const ACTIONS = {
   'food-day': el => { foodDay = Math.min(startOfDay(Date.now()), startOfDay(shiftDays(foodDayT(), Number(el.dataset.d)))); render(); },
   'food-today': () => { foodDay = null; render(); },
   'food-add': () => openFoodAdd(),
+  'water-add': el => {
+    const oz = Number(el.dataset.oz);
+    addWater(oz);
+    if (el.dataset.stay) renderWaterSheet(); else render();
+    toast(`Added ${fmtNum(oz, 1)} oz of water`);
+  },
+  'water-sheet': () => openWaterSheet(),
+  'water-custom': () => {
+    const inp = document.getElementById('water-oz');
+    const oz = toNum(inp && inp.value);
+    if (!(oz > 0 && oz <= 200)) { toast('Enter how many oz'); return; }
+    addWater(oz);
+    renderWaterSheet();
+    toast(`Added ${fmtNum(oz, 1)} oz of water`);
+  },
+  'water-del': el => { S.remove('water', el.dataset.id); renderWaterSheet(); },
   'food-pick': el => {
     const f = S.get('foods', el.dataset.id);
     if (!f) return;
@@ -2415,6 +2470,13 @@ const BINDS = {
   'run-date': el => { runForm.date = el.value; },
   'run-notes': el => { runForm.notes = el.value; },
   'x-name': el => { exDraft.name = el.value; },
+  'water-goal': el => {
+    const oz = toNum(el.value);
+    if (!(oz >= 8 && oz <= 400)) return;
+    S.setSettings({ food: { ...(S.settings().food || {}), water: Math.round(oz) } });
+    const h = document.querySelector('.water-total');
+    if (h) h.textContent = `${fmtNum(waterTotal(foodDayT()), 1)} of ${fmtNum(waterGoal())} oz`;
+  },
   'x-type': el => { exDraft.type = el.value; Object.assign(exDraft, progCfg({ ...exDraft, repMin: 0, repMax: 0, inc: 0 })); render(); },
   'x-repMin': el => { exDraft.repMin = el.value; },
   'x-repMax': el => { exDraft.repMax = el.value; },
@@ -2560,13 +2622,14 @@ const TOUR_STEPS = [
   { target: '.stat-edit', title: 'Forgot to tap Finish?', text: 'Tap the <b>duration</b> of any past workout to fix its start time and length, or end it at your last set in one tap.', before: () => { tourHome(); go('history'); open('workout', finished()[0].id); } },
   { target: '.title-edit', title: 'Push, pull or legs?', text: 'When you finish, the app names the workout from what you did: <b>Push</b>, <b>Pull</b>, <b>Legs</b>, <b>Upper</b> or <b>Full body</b>. Tap a chip to change it, or tap the name of any past workout.', before: () => { tourHome(); go('history'); open('workout', finished()[0].id); } },
   { target: '.card.goal', title: 'Goals', text: 'Set targets like <b>Bench 185 lb</b>, a body weight, a run distance or workouts per week, and watch the bar fill up.', before: () => { tourHome(); go('progress'); } },
-  { target: () => document.querySelector('.heatmap')?.closest('.card'), title: 'Consistency', text: 'Each square is a day. Green means you trained. It’s an easy way to see your streaks.', before: () => go('progress') },
+  { target: () => document.querySelector('.heatmap')?.closest('.card'), title: 'Consistency', text: 'Each square is a day and each column is a week, Sunday at the top down to Saturday at the bottom. Green means you trained.', before: () => go('progress') },
   { target: '.pr-row', title: 'Strength & records', text: 'Your best set and estimated one-rep max for every exercise, with a mini trend line. Tap one for the full chart.', before: () => go('progress') },
   { target: '.next-card', title: 'Exercise details', text: 'Each exercise shows what to aim for next session, your records, a strength chart over time, and every past session.', before: () => { go('progress'); open('exercise', 'ex_bench_press_barbell'); } },
   { target: () => sectionCard('Workout length'), title: 'Workout length', text: 'How long your sessions take: average, longest, and your total time this month.', before: () => go('progress') },
   { target: () => sectionCard('Running'), title: 'Running', text: 'Miles this month, best pace, longest run, and a chart of your pace or distance over time.', before: () => go('progress') },
   { target: () => { const c = sectionCard('Body weight'); return (c && c.querySelector('.chart')) || c; }, title: 'Body weight', text: 'Log your weight whenever you like and see the trend, plus how much it changed this month.', before: () => go('progress') },
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories and protein</b> each day. Tap <b>Targets</b> once and the app works out your numbers from your height, age, weight and goal.', before: () => { foodDay = null; go('food'); } },
+  { target: '.water-btns', title: 'Water', text: 'Tap <b>+8</b>, <b>+16.9</b> or <b>+32 oz</b> each time you drink. <b>More</b> takes any amount, lets you undo an entry and change your daily goal.', before: () => { foodDay = null; go('food'); } },
   { target: '.food-add', title: 'Add food in one tap', text: 'Search about 200 <b>everyday foods</b> (milk, eggs, banana, rice…) and pick the amount, like <b>2 cups</b> or <b>3 eggs</b>. Foods you had recently come back with the same amount in one tap. Save your own meals under <b>My foods</b>, or use <b>Quick add</b>.', before: () => { foodDay = null; go('food'); } },
   { target: () => document.querySelector('[data-bind="push"]')?.closest('.row-item'), title: 'Lock-screen alerts', text: 'Turn this on and your phone buzzes when rest is over, even when it’s locked or on silent.', before: () => go('settings') },
   { target: '#sync-card', title: 'Cloud sync', text: 'Sign in and your workouts sync between your phone and computer. Everything works offline too and catches up when you’re back online.', before: () => go('settings') },

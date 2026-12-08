@@ -10,7 +10,7 @@ export function buildDemo() {
   const now = Date.now();
   let n = 0;
   const id = p => `demo_${p}_${++n}`;
-  const db = { exercises: {}, routines: {}, workouts: {}, runs: {}, bodyweights: {}, goals: {}, settings: {}, foods: {}, meals: {} };
+  const db = { exercises: {}, routines: {}, workouts: {}, runs: {}, bodyweights: {}, goals: {}, settings: {}, foods: {}, meals: {}, water: {} };
 
   for (const e of SEED_EXERCISES) db.exercises[e.id] = { ...e, updatedAt: 0 };
   db.settings.main = { id: 'main', defaultRest: 90, vibrate: true, wakeLock: true, updatedAt: 0,
@@ -108,6 +108,8 @@ export function buildDemo() {
     const r = { id: id('meal'), at: at(0, h, m), name: f.name, qty, unit, dbId, kcal1: Math.round(f.kcal * g / 10) / 10, protein1: Math.round(f.protein * g / 10) / 10, updatedAt: now };
     db.meals[r.id] = r;
   });
+
+  [[7, 40, 16.9], [10, 20, 16.9], [13, 5, 24]].forEach(([h, m, oz]) => { const r = { id: id('water'), at: at(0, h, m), oz, updatedAt: now }; db.water[r.id] = r; });
 
   return { db, routines: { push, pull, legs } };
 }

@@ -5,7 +5,7 @@
 
 const DATA_KEY = 'gym.data.v1';
 const META_KEY = 'gym.meta.v1';
-export const COLLS = ['exercises', 'routines', 'workouts', 'runs', 'bodyweights', 'goals', 'settings', 'foods', 'meals'];
+export const COLLS = ['exercises', 'routines', 'workouts', 'runs', 'bodyweights', 'goals', 'settings', 'foods', 'meals', 'water'];
 
 let db = {};
 let meta = {};
