@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.19.0'; // keep in step with version.json when publishing
+const VERSION = '1.20.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -340,7 +340,7 @@ const GOAL_KINDS = { lift: 'Lift a weight', bodyweight: 'Reach a body weight', r
 
 function goalCurrent(g) {
   switch (g.kind) {
-    case 'lift': { const b = bests(g.exId); return b.any ? b.lb : null; }
+    case 'lift': return liftBestFor(g.exId, g.reps || 1);
     case 'bodyweight': { const l = S.all('bodyweights').sort((a, b) => b.date - a.date)[0]; return l ? l.lb : null; }
     case 'run_dist': { const r = S.all('runs'); return r.length ? Math.max(...r.map(x => x.distance)) : null; }
     case 'run_pace': { const r = S.all('runs'); return r.length ? Math.min(...r.map(x => x.duration / x.distance)) : null; }
@@ -348,6 +348,20 @@ function goalCurrent(g) {
   }
   return null;
 }
+/** Heaviest weight lifted for at least `reps` reps in one set (null if never logged). */
+function liftBestFor(exId, reps = 1) {
+  let best = null;
+  for (const w of S.all('workouts')) for (const en of w.entries) {
+    if (en.exId !== exId) continue;
+    for (const s of en.sets) {
+      if (!s.done || isBurn(s)) continue;
+      if (reps > 1 && (+s.reps || 0) < reps) continue; // a plain weight goal counts any set, as before
+      best = Math.max(best ?? 0, +s.lb || 0);
+    }
+  }
+  return best;
+}
+const repsTag = g => (g.kind === 'lift' && g.reps > 1 ? ` × ${g.reps}` : '');
 function goalStart(g) {
   if (g.start != null) return g.start;
   if (g.kind === 'bodyweight') { const f = S.all('bodyweights').sort((a, b) => a.date - b.date)[0]; return f ? f.lb : null; }
@@ -374,7 +388,7 @@ function goalFmt(g, v) {
 }
 function goalTitle(g) {
   switch (g.kind) {
-    case 'lift': return `${exName(g.exId)}: ${fmtNum(g.target, 1)} lb`;
+    case 'lift': return `${exName(g.exId)}: ${fmtNum(g.target, 1)} lb${repsTag(g)}`;
     case 'bodyweight': return `Body weight ${fmtNum(g.target, 1)} lb`;
     case 'run_dist': return `Run ${fmtNum(g.target, 2)} miles`;
     case 'run_pace': return `Run a ${fmtClock(g.target)} /mi pace`;
@@ -1233,18 +1247,27 @@ function viewExerciseList() {
 
 // ---------- views: goals ----------
 let goalDraft = null;
+function goalNowText(g) {
+  const reps = g.kind === 'lift' ? Math.max(1, parseInt(g.repsText, 10) || 1) : 1;
+  const cur = goalCurrent({ ...g, target: 1, reps });
+  if (cur == null) return g.kind === 'lift' && reps > 1 ? `No set of ${reps}+ reps logged for this yet.` : 'No data logged for this yet.';
+  const note = g.kind === 'lift' ? (reps > 1 ? ` (heaviest set of ${reps}+ reps)` : ' (heaviest set)') : g.kind === 'weekly' ? ' this week' : '';
+  return `Right now: <b class="text">${goalFmt(g, cur)}</b>${note}`;
+}
 function viewGoal() {
   const g = goalDraft;
   if (!g) return notFound();
   const lifts = S.all('exercises').filter(e => e.type === 'weight').sort((a, b) => a.name.localeCompare(b.name));
   const label = { lift: 'Target weight (lb)', bodyweight: 'Target body weight (lb)', run_dist: 'Distance in one run (mi)', run_pace: 'Pace per mile (mm:ss)', weekly: 'Workouts per week (lifting + runs)' }[g.kind];
   const ph = { lift: '225', bodyweight: '180', run_dist: '5', run_pace: '8:00', weekly: '4' }[g.kind];
-  const cur = goalCurrent({ ...g, target: 1 });
   return `${topBar(g.id ? 'Edit goal' : 'New goal', `<button class="btn primary sm" data-act="save-goal">Save</button>`)}
     <label class="field"><span>Goal type</span><select class="input" data-bind="g-kind">${Object.entries(GOAL_KINDS).map(([k, v]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     ${g.kind === 'lift' ? `<label class="field"><span>Exercise</span><select class="input" data-bind="g-ex">${lifts.map(e => `<option value="${e.id}" ${g.exId === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : ''}
-    <label class="field"><span>${label}</span><input class="input" inputmode="decimal" data-bind="g-target" value="${esc(g.targetText)}" placeholder="${ph}"></label>
-    <p class="muted small" style="margin:0 2px">${cur != null ? `Right now: <b class="text">${goalFmt(g, cur)}</b>${g.kind === 'lift' ? ' (heaviest set)' : g.kind === 'weekly' ? ' this week' : ''}` : 'No data logged for this yet.'}</p>
+    ${g.kind === 'lift' ? `<div class="field-row">
+      <label class="field"><span>${label}</span><input class="input" inputmode="decimal" data-bind="g-target" value="${esc(g.targetText)}" placeholder="${ph}"></label>
+      <label class="field"><span>Reps</span><input class="input" inputmode="numeric" data-bind="g-reps" value="${esc(g.repsText || '')}" placeholder="1"></label></div>`
+    : `<label class="field"><span>${label}</span><input class="input" inputmode="decimal" data-bind="g-target" value="${esc(g.targetText)}" placeholder="${ph}"></label>`}
+    <p class="muted small goal-now" style="margin:0 2px">${goalNowText(g)}</p>
     ${g.id ? `<div class="stack"><button class="btn ghost danger-text block" data-act="delete-goal">Delete goal</button></div>` : ''}`;
 }
 
@@ -1314,7 +1337,7 @@ function viewProgress() {
     const badge = p.done ? `<span class="badge">${weekly ? 'Done this week' : 'Reached'}</span>` : `<span class="muted small">${Math.round(p.frac * 100)}%</span>`;
     const sub = p.cur == null
       ? (g.kind === 'bodyweight' ? 'Log your weight below to track this.' : g.kind === 'lift' ? 'Log this lift to start tracking.' : 'Log a run to start tracking.')
-      : `Now ${goalFmt(g, p.cur)}${weekly ? ' this week' : ''} · Goal ${goalFmt(g, g.target)}`;
+      : `Now ${goalFmt(g, p.cur)}${repsTag(g)}${weekly ? ' this week' : ''} · Goal ${goalFmt(g, g.target)}${repsTag(g)}`;
     return `<button class="card goal ${p.done ? 'reached' : ''}" data-act="open" data-screen="goal" data-id="${g.id}">
       <div class="goal-top"><b class="clamp">${esc(goalTitle(g))}</b>${badge}</div>
       <div class="goal-bar"><i style="width:${(p.frac * 100).toFixed(1)}%"></i></div>
@@ -2146,7 +2169,7 @@ const ON_OPEN = {
   goal: id => {
     const g = id && id !== 'new' ? S.get('goals', id) : null;
     goalDraft = g
-      ? { ...clone(g), targetText: g.kind === 'run_pace' ? fmtClock(g.target) : String(g.target) }
+      ? { ...clone(g), targetText: g.kind === 'run_pace' ? fmtClock(g.target) : String(g.target), repsText: g.reps > 1 ? String(g.reps) : '' }
       : { id: null, kind: 'lift', exId: 'ex_bench_press_barbell', targetText: '' };
   },
 };
@@ -2574,9 +2597,10 @@ const ACTIONS = {
     const target = g.kind === 'run_pace' ? parseClock(g.targetText, 'min') : parseFloat(String(g.targetText).replace(',', '.'));
     if (!(target > 0)) { toast('Enter a target'); return; }
     const existing = g.id ? S.get('goals', g.id) : null;
-    const rec = { ...(existing || { createdAt: Date.now() }), kind: g.kind, exId: g.kind === 'lift' ? g.exId : null, target: g.kind === 'weekly' ? Math.round(target) : target };
-    if (!existing || existing.kind !== rec.kind || existing.exId !== rec.exId) rec.start = goalCurrent(rec);
-    if (!existing || existing.target !== rec.target) rec.achievedAt = null;
+    const reps = g.kind === 'lift' ? Math.max(1, Math.min(100, parseInt(g.repsText, 10) || 1)) : 1;
+    const rec = { ...(existing || { createdAt: Date.now() }), kind: g.kind, exId: g.kind === 'lift' ? g.exId : null, target: g.kind === 'weekly' ? Math.round(target) : target, reps: reps > 1 ? reps : null };
+    if (!existing || existing.kind !== rec.kind || existing.exId !== rec.exId || (existing.reps || 1) !== reps) rec.start = goalCurrent(rec);
+    if (!existing || existing.target !== rec.target || (existing.reps || 1) !== reps) rec.achievedAt = null;
     S.put('goals', rec);
     goalDraft = null;
     toast('Goal saved');
@@ -2677,6 +2701,11 @@ const BINDS = {
   'g-kind': el => { goalDraft.kind = el.value; goalDraft.targetText = ''; render(); },
   'g-ex': el => { goalDraft.exId = el.value; render(); },
   'g-target': el => { goalDraft.targetText = el.value; },
+  'g-reps': el => {
+    goalDraft.repsText = el.value;
+    const n = document.querySelector('.goal-now');
+    if (n) n.innerHTML = goalNowText(goalDraft);
+  },
   'x-group': el => { exDraft.group = el.value; },
   'x-rest': el => { exDraft.rest = Number(el.value); },
   bw: el => { bwInput = el.value; },
