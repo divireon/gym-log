@@ -34,7 +34,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.17.0)
+## Features (current: v1.18.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -48,7 +48,7 @@ guided tour with sample data (Settings → Take the tour).
 
 Set logging is "✓ first, adjust after": ✓ always logs and starts rest (empty boxes take the
 targets; if none, the set is logged blank and highlighted, Finish warns). Number cells open a
-+/− panel instead of the keyboard. Exercise search is a fixed-height panel pinned to the top.
++/− panel instead of the keyboard. Exercise search is a fixed-height panel pinned to the top; exercise and food search are forgiving (`searchScore` in app.js: word starts, gym abbreviations, typos, "Closest matches" fallback).
 
 ## Publishing a change
 

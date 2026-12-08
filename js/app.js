@@ -7,7 +7,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.17.0'; // keep in step with version.json when publishing
+const VERSION = '1.18.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -573,21 +573,105 @@ function openPicker(target) {
     <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div><div class="sheet-body" id="pick-list"></div>`, { kind: 'picker', target }, 'top');
   renderPickList('');
 }
+// ---------- search: forgiving matching ----------
+// "lat raise" finds Lateral Raise (words can be the start of a word, in any order), gym shorthand
+// is understood (db, bb, ohp, rdl…), and a typo or two still matches. Lower score = better match.
+const ABBREV = {
+  db: 'dumbbell', dbs: 'dumbbell', bb: 'barbell', kb: 'kettlebell', ez: 'ez', sm: 'smith',
+  ohp: 'overhead press', rdl: 'romanian deadlift', sldl: 'stiff leg deadlift', dl: 'deadlift', bss: 'bulgarian split squat',
+  tris: 'triceps', bis: 'biceps',
+  pecs: 'pec', delts: 'delt', lats: 'lat', quads: 'quad', glutes: 'glute', hams: 'hamstring', abs: 'ab',
+  ext: 'extension', inc: 'incline', dec: 'decline', flys: 'fly', flyes: 'fly', flye: 'fly',
+  situp: 'sit up', pushup: 'push up', pullup: 'pull up', chinup: 'chin up', pb: 'peanut butter', pbj: 'peanut butter jelly',
+};
+// Words people add that many names leave out ("bicep curl" → Barbell Curl): nice to match, not required.
+const OPTIONAL_WORDS = new Set(['bicep', 'biceps', 'tricep', 'triceps', 'exercise', 'workout']);
+const searchWords = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+function queryWords(q) {
+  const out = [];
+  for (const w of searchWords(q)) (ABBREV[w] ? ABBREV[w].split(' ') : [w]).forEach(x => out.push(x));
+  return out;
+}
+/** Optimal-string-alignment distance (typo distance with swapped letters counting as one), capped. */
+function typoDist(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return max + 1;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length];
+}
+const typoAllow = w => (w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0); // "incline" must not match "decline"
+/** How well one query word fits one name word: 0 exact, 1 start of the word, 3 inside it, 10+ typo; null = no. */
+function wordCost(q, t) {
+  if (q === t) return 0;
+  if (t.startsWith(q)) return 1;
+  if (q.length >= 3 && t.includes(q)) return 3;
+  const max = typoAllow(q);
+  if (!max) return null;
+  let d = typoDist(q, t, max);                                       // whole word: "laterl" → lateral
+  if (q.length < t.length) d = Math.min(d, typoDist(q, t.slice(0, q.length), max)); // still typing: "latr" → late…
+  return d <= max ? 10 + d * 5 : null;
+}
+/** Score text against a query; Infinity if some query word has no match. loose = allow unmatched words. */
+function searchScore(q, text, loose = false) {
+  const qw = Array.isArray(q) ? q : queryWords(q);
+  if (!qw.length) return 0;
+  const tw = searchWords(text);
+  const joined = tw.map((w, i) => w + (tw[i + 1] || ''));            // "skullcrusher" → skull + crusher
+  let total = 0, last = -1, matched = 0;
+  for (const w of qw) {
+    let best = null, at = -1;
+    tw.forEach((t, i) => {
+      let c = wordCost(w, t);
+      if (i < tw.length - 1 && w.length > t.length) { const j = wordCost(w, joined[i]); if (j != null && (c == null || j + 1 < c)) c = j + 1; }
+      if (c != null && (best == null || c < best)) { best = c; at = i; }
+    });
+    if (best == null) { if (OPTIONAL_WORDS.has(w)) { total += 4; continue; } if (!loose) return Infinity; total += 30; continue; }
+    matched++;
+    total += best + (at < last ? 0.5 : 0);                            // words out of order: slightly worse
+    last = at;
+  }
+  if (!matched) return Infinity;
+  const nq = qw.join(''), nt = tw.join('');
+  if (nq.length >= 4 && nt.includes(nq)) total = Math.min(total, 1); // "pulldown" vs "pull down"
+  return total + (tw.length - matched) * 0.2;                          // shorter names first
+}
+const isTypoScore = s => s >= 10;
+
 function renderPickList(q) {
   const list = document.getElementById('pick-list');
   if (!list) return;
   const qq = q.trim().toLowerCase();
-  const items = S.all('exercises').filter(e => !qq || e.name.toLowerCase().includes(qq)).sort((a, b) => a.name.localeCompare(b.name));
-  const groups = {};
-  for (const e of items) (groups[GROUPS.includes(e.group) ? e.group : 'Other'] ||= []).push(e);
+  const all = S.all('exercises');
+  const row = (e, sub) => `<button class="pick-item" data-act="pick" data-id="${e.id}"><span>${esc(e.name)}</span><small>${sub}</small></button>`;
   let h = '';
-  if (qq && !items.some(e => e.name.toLowerCase() === qq)) {
-    h += `<button class="pick-item create" data-act="pick-create">${icon('plus', 18)}<span>Create “${esc(q.trim())}”</span></button>`;
-  }
-  for (const g of GROUPS) {
-    if (!groups[g]) continue;
-    h += `<div class="pick-group">${g}</div>` + groups[g].map(e =>
-      `<button class="pick-item" data-act="pick" data-id="${e.id}"><span>${esc(e.name)}</span><small>${TYPE_SHORT[e.type]}</small></button>`).join('');
+  if (!qq) {
+    // no search: everything, grouped by muscle
+    const groups = {};
+    for (const e of all.sort((a, b) => a.name.localeCompare(b.name))) (groups[GROUPS.includes(e.group) ? e.group : 'Other'] ||= []).push(e);
+    for (const g of GROUPS) if (groups[g]) h += `<div class="pick-group">${g}</div>` + groups[g].map(e => row(e, TYPE_SHORT[e.type])).join('');
+  } else {
+    // search: best matches first; if nothing fits every word, show the closest ones
+    const qw = queryWords(qq);
+    const rank = loose => all.map(e => ({ e, s: searchScore(qw, e.name, loose) })).filter(x => x.s < Infinity)
+      .sort((a, b) => a.s - b.s || a.e.name.localeCompare(b.e.name));
+    let found = rank(false), close = false;
+    if (!found.length) { found = rank(true).slice(0, 8); close = true; }
+    if (!all.some(e => normName(e.name) === normName(qq))) {
+      h += `<button class="pick-item create" data-act="pick-create">${icon('plus', 18)}<span>Create “${esc(q.trim())}”</span></button>`;
+    }
+    if (found.length) h += `<div class="pick-group">${close ? 'Closest matches' : 'Best matches'}</div>` +
+      found.slice(0, 60).map(({ e }) => row(e, `${GROUPS.includes(e.group) ? e.group : 'Other'} · ${TYPE_SHORT[e.type]}`)).join('');
   }
   list.innerHTML = h || '<p class="muted" style="padding:16px">No exercises found.</p>';
   list.scrollTop = 0; // best matches stay in view while typing
@@ -1527,13 +1611,14 @@ function renderFoodList(q) {
     if (rest.length) h += '<div class="pick-group">My foods</div>' + rest.map(savedRow).join('');
     h += `<p class="muted small" style="padding:14px 10px;line-height:1.5">Search ${FOOD_DB.length} everyday foods like milk, eggs, banana or rice, or anything you saved.</p>`;
   } else {
-    const words = qq.split(/\s+/).filter(Boolean);
-    const hit = text => { const t = text.toLowerCase(); return words.every(w => t.includes(w) || (w.length > 3 && /s$/.test(w) && t.includes(w.replace(/e?s$/, '')))); };
-    const mine = saved.filter(f => hit(f.name)).sort((a, b) => a.name.localeCompare(b.name));
-    // exact name, then the whole phrase as words in the name, then the rest; the list's own order breaks ties (stable sort)
+    const qw = queryWords(qq);
+    // exact name, then the whole phrase as words in the name, then other matches, then typo matches;
+    // the list's own order (common foods first) breaks ties (stable sort)
     const re = new RegExp('(^|[^a-z])' + qq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z])');
-    const rank = f => { const n = f.name.toLowerCase(); return n === qq ? 0 : re.test(n) ? 1 : 2; };
-    const db = FOOD_DB.filter(f => hit(f.words)).sort((a, b) => rank(a) - rank(b)).slice(0, 40);
+    const tier = (name, sc) => { const n = name.toLowerCase(); return n === qq ? 0 : re.test(n) ? 1 : isTypoScore(sc) ? 3 : 2; };
+    const match = (arr, text) => arr.map(f => ({ f, s: searchScore(qw, text(f)) })).filter(x => x.s < Infinity);
+    const mine = match(saved, f => f.name).sort((a, b) => tier(a.f.name, a.s) - tier(b.f.name, b.s) || a.f.name.localeCompare(b.f.name)).map(x => x.f);
+    const db = match(FOOD_DB, f => f.words).sort((a, b) => tier(a.f.name, a.s) - tier(b.f.name, b.s)).slice(0, 40).map(x => x.f);
     if (mine.length) h += '<div class="pick-group">My foods</div>' + mine.map(savedRow).join('');
     if (db.length) h += '<div class="pick-group">Everyday foods</div>' + db.map(dbRow).join('');
     if (!saved.some(f => f.name.toLowerCase() === qq)) {
