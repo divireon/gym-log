@@ -488,3 +488,4 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .water-btns .chip { padding: 7px 11px; font-size: 13px; }
 .water-add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .water-add-row .btn { gap: 4px; }
+.btn.ghost.reorder-btn { margin-top: 26px; color: var(--muted); }
