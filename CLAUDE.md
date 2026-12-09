@@ -35,13 +35,13 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.26.0)
+## Features (current: v1.27.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
 purpose: the phone stays locked in a pocket); double-progression suggestions ("add a rep" / "add
 weight", per-exercise rep range + weight jump); stall alerts (`stallFor`: best e1RM not beaten for 21 days, 28 for barbell lifts, 42 for legs, ×1.5 after a year, needs 4+ sessions since and recent training; one bad day never triggers it; `settings.stallAlerts`, per-lift Hide in `settings.stallHide`); PRs; goals (lift goals can have reps: `reps`, e.g. 135 × 2); strength charts; workout length;
-consistency heatmap (Sun–Sat rows, labeled); Progress sections reorderable + hideable (`settings.progressOrder` / `progressHidden`); body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
+consistency heatmap (Sun–Sat rows, labeled); Progress and Nutrition sections reorderable + hideable (`SECTION_SETS` in app.js; `settings.progressOrder` / `progressHidden`, `foodOrder` / `foodHidden`; Nutrition bars next to each other share a card); body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
 burn (drop) sets as a plain marker; warm-up sets (`warm: true`, auto-filled from the working weight, left out of PRs/volume/suggestions); supersets (shared `ss` id on entries and routine items, rest only after the last one); ~330 built-in exercises; Nutrition tab (internal key `food`; daily calories + protein, "My foods"
 one-tap list, built-in everyday foods with amount + unit (meals carry `dbId`/`qty`/`unit`; recents re-add the last amount), quick add, water (collection `water` {at, oz}, goal `settings.food.water`, default 75 oz), targets from Mifflin-St Jeor + latest body weight, profile in `settings.food`,
 collections `foods` and `meals`); cloud sync; backup export/import; in-app updates;

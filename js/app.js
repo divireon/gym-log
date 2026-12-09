@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.26.0'; // keep in step with version.json when publishing
+const VERSION = '1.27.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1589,7 +1589,7 @@ function viewProgress() {
   const hidden = progressHidden();
   const body = progressOrder().filter(k => !hidden.includes(k)).map(k => sec[k]()).join('').replace('class="section-head"', 'class="section-head first"');
   return `<header class="top"><h1>Progress</h1></header>${body || '<div class="empty" style="margin-top:8px">All sections are hidden.</div>'}
-    <button class="btn ghost block reorder-btn" data-act="progress-order">Edit sections</button>`;
+    <button class="btn ghost block reorder-btn" data-act="section-order" data-set="progress">Edit sections</button>`;
 }
 
 // ---------- body weight ----------
@@ -1627,20 +1627,28 @@ function viewBodyweight() {
 // Order of the Progress sections, saved in settings (synced). Unknown/new sections are appended.
 const PROGRESS_SECTIONS = [['goals', 'Goals'], ['consistency', 'Consistency'], ['strength', 'Strength & records'],
   ['length', 'Workout length'], ['running', 'Running'], ['bodyweight', 'Body weight']];
-function progressOrder() {
-  const keys = PROGRESS_SECTIONS.map(x => x[0]);
-  const saved = (S.settings().progressOrder || []).filter(k => keys.includes(k));
+// Nutrition sections: bars that end up next to each other share one card.
+const FOOD_SECTIONS = [['kcal', 'Calories'], ['protein', 'Protein'], ['water', 'Water'], ['log', 'Food log'], ['week', 'Last 7 days']];
+const SECTION_SETS = {
+  progress: { list: PROGRESS_SECTIONS, order: 'progressOrder', hidden: 'progressHidden' },
+  food: { list: FOOD_SECTIONS, order: 'foodOrder', hidden: 'foodHidden' },
+};
+function sectionOrder(set) {
+  const c = SECTION_SETS[set], keys = c.list.map(x => x[0]);
+  const saved = (S.settings()[c.order] || []).filter(k => keys.includes(k));
   return [...new Set([...saved, ...keys])];
 }
-const progressHidden = () => S.settings().progressHidden || [];
-function openProgressOrder() {
-  openSheet('', { kind: 'progress-order', onClose: () => render() });
-  renderProgressOrder();
+const sectionHidden = set => S.settings()[SECTION_SETS[set].hidden] || [];
+const progressOrder = () => sectionOrder('progress');
+const progressHidden = () => sectionHidden('progress');
+function openSectionOrder(set) {
+  openSheet('', { kind: 'section-order', set, onClose: () => render() });
+  renderSectionOrder();
 }
-function renderProgressOrder() {
+function renderSectionOrder() {
   const panel = sheetEl.querySelector('.sheet-panel');
-  if (!panel || !sheetState || sheetState.kind !== 'progress-order') return;
-  const order = progressOrder(), names = Object.fromEntries(PROGRESS_SECTIONS), hidden = progressHidden();
+  if (!panel || !sheetState || sheetState.kind !== 'section-order') return;
+  const set = sheetState.set, order = sectionOrder(set), names = Object.fromEntries(SECTION_SETS[set].list), hidden = sectionHidden(set);
   panel.innerHTML = `<div class="sheet-pad"><h3>Edit sections</h3><p class="muted small" style="margin:4px 0 0">Drag to reorder. Tap the eye to hide or show a section.</p>
     <div class="card list po-list" style="margin-top:12px">${order.map(k => {
       const off = hidden.includes(k);
@@ -1679,13 +1687,13 @@ function bindReorderDrag(listEl) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
-      if (to !== from) {
-        const order = progressOrder();
+      if (to !== from && sheetState && sheetState.kind === 'section-order') {
+        const set = sheetState.set, order = sectionOrder(set);
         const [k] = order.splice(from, 1);
         order.splice(to, 0, k);
-        S.setSettings({ progressOrder: order });
+        S.setSettings({ [SECTION_SETS[set].order]: order });
       }
-      renderProgressOrder();
+      renderSectionOrder();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
@@ -1770,14 +1778,32 @@ function viewFood() {
     </div>
     ${tg ? '' : `<button class="card tour-cta" data-act="open" data-screen="food-targets">${icon('flame', 26)}
       <span><b>Set your daily targets</b><small>Calories and protein, worked out from your height, age, weight and goal.</small></span>${icon('chev', 18)}</button>`}
-    <div class="card pad food-sum">
-      ${macroBar('Calories', kcal, tg ? tg.kcal : 0, 'kcal')}
-      ${macroBar('Protein', protein, tg ? tg.protein : 0, 'g', 'protein')}
-      <div>${macroBar('Water', waterTotal(day), waterGoal(), 'oz', 'water')}
+    ${foodSections(day, list, kcal, protein, tg)}
+    <button class="btn ghost block reorder-btn" data-act="section-order" data-set="food">Edit sections</button>`;
+}
+function foodSections(day, list, kcal, protein, tg) {
+  const today = startOfDay(Date.now());
+  const bars = {
+    kcal: () => macroBar('Calories', kcal, tg ? tg.kcal : 0, 'kcal'),
+    protein: () => macroBar('Protein', protein, tg ? tg.protein : 0, 'g', 'protein'),
+    water: () => `<div>${macroBar('Water', waterTotal(day), waterGoal(), 'oz', 'water')}
         <div class="water-btns">${WATER_QUICK.map(oz => `<button class="chip" data-act="water-add" data-oz="${oz}">+${fmtNum(oz, 1)} oz</button>`).join('')}
-          <button class="chip" data-act="water-sheet">More</button></div></div>
-    </div>
-    <button class="btn primary big block food-add" data-act="food-add">${icon('plus', 20)} Add food</button>
+          <button class="chip" data-act="water-sheet">More</button></div></div>`,
+  };
+  const other = { log: () => foodLogHTML(day, list, today), week: () => weekFoodHTML(tg) };
+  const hidden = sectionHidden('food');
+  let out = '', run = [];
+  const flush = () => { if (run.length) out += `<div class="card pad food-sum">${run.join('')}</div>`; run = []; };
+  for (const k of sectionOrder('food')) {
+    if (hidden.includes(k)) continue;
+    if (bars[k]) run.push(bars[k]());
+    else { flush(); out += other[k](); }
+  }
+  flush();
+  return out || '<div class="empty" style="margin-top:8px">All sections are hidden.</div>';
+}
+function foodLogHTML(day, list, today) {
+  return `<button class="btn primary big block food-add" data-act="food-add">${icon('plus', 20)} Add food</button>
     <div class="section-head"><h2>${day === today ? 'Today' : 'Eaten'}${list.length ? ` · ${list.length}` : ''}</h2>
       <button class="btn ghost sm" data-act="open" data-screen="foods">My foods</button></div>
     ${list.length ? `<div class="card list">${list.map(m => `
@@ -1785,8 +1811,7 @@ function viewFood() {
         <span style="min-width:0"><span class="clamp block">${esc(m.name)}${m.unit ? ` <span class="muted">· ${esc(fmtAmount(m.qty, m.unit))}</span>` : (+m.qty || 1) !== 1 ? ` <span class="muted">× ${fmtQty(m.qty)}</span>` : ''}</span>
           <small class="faint">${timeOfDay(m.at)}</small></span>
         <span class="meta"><b class="text">${fmtNum(mealKcal(m))}</b>&nbsp;kcal · ${fmtNum(mealProtein(m))} g</span></button>`).join('')}</div>`
-      : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}
-    ${weekFoodHTML(tg)}`;
+      : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}`;
 }
 
 /** The 7 days before today: a calorie bar per day (tap to open that day) and averages. */
@@ -2504,12 +2529,12 @@ const ACTIONS = {
   'food-today': () => { foodDay = null; render(); },
   'food-goto': el => { foodDay = startOfDay(Number(el.dataset.t)); render(true); },
   'food-add': () => openFoodAdd(),
-  'progress-order': () => openProgressOrder(),
-  'po-reset': () => { S.setSettings({ progressOrder: null, progressHidden: null }); renderProgressOrder(); },
+  'section-order': el => openSectionOrder(el.dataset.set),
+  'po-reset': () => { const c = SECTION_SETS[sheetState.set]; S.setSettings({ [c.order]: null, [c.hidden]: null }); renderSectionOrder(); },
   'po-hide': el => {
-    const k = el.dataset.k, h = progressHidden();
-    S.setSettings({ progressHidden: h.includes(k) ? h.filter(x => x !== k) : [...h, k] });
-    renderProgressOrder();
+    const c = SECTION_SETS[sheetState.set], k = el.dataset.k, h = sectionHidden(sheetState.set);
+    S.setSettings({ [c.hidden]: h.includes(k) ? h.filter(x => x !== k) : [...h, k] });
+    renderSectionOrder();
   },
   'water-add': el => {
     const oz = Number(el.dataset.oz);
