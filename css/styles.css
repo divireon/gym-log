@@ -551,3 +551,23 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .stall-card p { margin: 0 0 6px; color: var(--muted); line-height: 1.4; }
 .stall-tips { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 .stall-tips li { margin: 3px 0; }
+
+/* workout gestures: swipe a set to delete, hold an exercise to reorder */
+.swipe { position: relative; border-radius: 9px; overflow: hidden; touch-action: pan-y; }
+.swipe + .swipe { margin-top: 2px; }
+.swipe > .set { position: relative; z-index: 1; background: var(--surface); }
+.swipe > .set.done { background: linear-gradient(var(--good-soft), var(--good-soft)) var(--surface); }
+.swipe > .set.pr { background: linear-gradient(var(--gold-soft), var(--gold-soft)) var(--surface); }
+.swipe > .set.burn.done { background: linear-gradient(var(--burn-soft), var(--burn-soft)) var(--surface); }
+.swipe-del { position: absolute; top: 0; right: 0; bottom: 0; width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; background: var(--danger); color: #fff; font-weight: 600; font-size: 14px; border: 0; padding: 0; }
+.swipe.full .swipe-del { justify-content: flex-start; padding-left: 20px; }
+.swipe.anim > .set, .swipe.anim .swipe-del { transition: transform .2s ease, width .2s ease; }
+.entry-head { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.reordering { -webkit-user-select: none; user-select: none; }
+body.reordering .entry > :not(.entry-head), body.reordering .ss-join-wrap, body.reordering .tip { display: none; }
+body.reordering .entry-head .chip, body.reordering .entry-head .icon-btn { visibility: hidden; }
+body.reordering .entry { transition: transform .18s ease; margin: 0 0 8px !important; padding-bottom: 10px; border-radius: var(--r) !important; }
+body.reordering .entry-head { margin-bottom: 0; }
+body.reordering .entry.dragging { transition: none; position: relative; z-index: 5; border-color: var(--accent); box-shadow: 0 12px 32px rgba(0, 0, 0, .75); }
+.toast.act { pointer-events: auto; display: flex; align-items: center; gap: 14px; padding-right: 8px; }
+.toast-act { color: var(--accent); font-weight: 700; font-size: 14px; padding: 4px 8px; background: none; border: 0; }

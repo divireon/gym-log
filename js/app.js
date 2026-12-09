@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.25.3'; // keep in step with version.json when publishing
+const VERSION = '1.26.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -607,6 +607,15 @@ function toast(msg, kind = '') {
   toastT = setTimeout(() => { toastEl.className = 'toast'; }, 2400);
 }
 
+/** A toast with an Undo button; stays up a little longer. */
+function toastUndo(msg, undo) {
+  toastEl.innerHTML = `${esc(msg)}<button class="toast-act">Undo</button>`;
+  toastEl.className = 'toast show act';
+  toastEl.querySelector('button').onclick = () => { clearTimeout(toastT); toastEl.className = 'toast'; undo(); };
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { toastEl.className = 'toast'; }, 5000);
+}
+
 let sheetState = null;
 /** layout: '' = bottom panel sized to its content, 'top' = fixed-height panel pinned to the top */
 function openSheet(html, state, layout = '') {
@@ -1103,7 +1112,7 @@ function entryCard(w, en, i = -1) {
     ${stall ? `<button class="stall-tag" data-act="open" data-screen="exercise" data-id="${en.exId}">${icon('flat', 14)}<span>Stalled ~${stall.weeks} wk · tap for ideas</span></button>` : ''}
     ${warmBtn}
     <div class="set-grid set-head t-${t}"><span>Set</span><span>Last time</span>${cols.map(c => `<span>${c}</span>`).join('')}<span></span></div>
-    ${en.sets.map((s, j) => setRow(t, en, s, j, prev, targets, w.id)).join('')}
+    ${en.sets.map((s, j) => `<div class="swipe" data-set="${s.id}"><button class="swipe-del" data-act="swipe-del" aria-label="Delete set" tabindex="-1">Delete</button>${setRow(t, en, s, j, prev, targets, w.id)}</div>`).join('')}
     <div class="entry-foot">
       <button class="btn ghost sm" data-act="add-set">${icon('plus', 16)} Add set</button>
       ${t === 'weight' || t === 'bodyweight' ? `<button class="btn ghost sm burn-btn" data-act="add-burn">${icon('flame', 16)} Burn set</button>` : ''}
@@ -2755,6 +2764,7 @@ const ACTIONS = {
     if (!en || en.sets.length < 2) return;
     en.sets.pop(); S.put('workouts', w); render();
   },
+  'swipe-del': el => deleteSet(el.closest('[data-entry]').dataset.entry, el.closest('.swipe').dataset.set),
   'remove-entry': async el => {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en) return;
@@ -3102,6 +3112,150 @@ const BINDS = {
   'set-stallAlerts': el => S.setSettings({ stallAlerts: el.checked }),
   'set-wakeLock': el => { S.setSettings({ wakeLock: el.checked }); syncWakeLock(); },
 };
+
+// ---------- workout gestures ----------
+// Hold an exercise's name to reorder (cards fold down to their names while you drag).
+// Swipe a set left: a short swipe shows Delete, a long swipe deletes it straight away (with Undo).
+const HOLD_MS = 400, SLOP = 8, DEL_W = 84;
+let gesture = null;   // the pointer gesture in progress
+let swipeOpen = null; // the set row currently showing its Delete button
+let eatClick = false; // swallow the click that ends a drag or swipe
+const eatNextClick = () => { eatClick = true; setTimeout(() => { eatClick = false; }, 400); };
+document.addEventListener('click', e => { if (eatClick) { eatClick = false; e.preventDefault(); e.stopPropagation(); } }, true);
+document.addEventListener('touchmove', e => { if (gesture && gesture.lock) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', e => { if (e.target.closest('.entry-head') || (gesture && gesture.lock)) e.preventDefault(); });
+window.addEventListener('scroll', () => { if (swipeOpen && !(gesture && gesture.lock)) closeSwipe(); }, { passive: true });
+
+function swipeSet(wrap, x, anim) {
+  wrap.classList.toggle('anim', !!anim);
+  wrap.querySelector('.set').style.transform = x ? `translateX(${x}px)` : '';
+  wrap.querySelector('.swipe-del').style.width = `${-x}px`;
+}
+function closeSwipe() {
+  if (swipeOpen && swipeOpen.isConnected) { swipeSet(swipeOpen, 0, true); swipeOpen.classList.remove('full'); }
+  swipeOpen = null;
+}
+function deleteSet(entryId, setId) {
+  const w = activeWorkout(), en = w && w.entries.find(x => x.id === entryId);
+  const j = en ? en.sets.findIndex(s => s.id === setId) : -1;
+  if (j < 0) return;
+  const [s] = en.sets.splice(j, 1);
+  if (s.done) recomputePRs(w, en.exId);
+  S.put('workouts', w); swipeOpen = null; render();
+  toastUndo('Set deleted', () => {
+    const w2 = activeWorkout(), en2 = w2 && w2.entries.find(x => x.id === entryId);
+    if (!en2) return;
+    en2.sets.splice(Math.min(j, en2.sets.length), 0, s);
+    if (s.done) recomputePRs(w2, en2.exId);
+    S.put('workouts', w2); render();
+  });
+}
+
+function startEntryDrag(g) {
+  const cards = [...app.querySelectorAll('.entry[data-entry]')];
+  const card = g.card, from = cards.indexOf(card);
+  if (from < 0 || cards.length < 2) { g.type = 'none'; return; }
+  g.type = 'drag'; g.lock = true;
+  closeSwipe();
+  document.body.classList.add('reordering');
+  card.classList.add('dragging');
+  const r = card.getBoundingClientRect();
+  window.scrollBy(0, r.top + r.height / 2 - g.y);
+  const tops = cards.map(c => c.getBoundingClientRect().top + window.scrollY);
+  Object.assign(g, { cards, from, to: from, h: tops[1] - tops[0], y0: g.y + window.scrollY });
+  const step = () => { // scroll when the finger nears the top or bottom edge
+    if (gesture !== g) return;
+    const edge = g.y < 90 ? -1 : g.y > window.innerHeight - 130 ? 1 : 0;
+    if (edge) { window.scrollBy(0, edge * 8); moveEntryDrag(g); }
+    g.raf = requestAnimationFrame(step);
+  };
+  g.raf = requestAnimationFrame(step);
+}
+function moveEntryDrag(g) {
+  const { cards, from, h } = g;
+  const dy = Math.max(-from * h, Math.min((cards.length - 1 - from) * h, g.y + window.scrollY - g.y0));
+  g.card.style.transform = `translateY(${dy}px)`;
+  g.to = Math.max(0, Math.min(cards.length - 1, from + Math.round(dy / h)));
+  cards.forEach((c, i) => {
+    if (c === g.card) return;
+    const shift = from < g.to && i > from && i <= g.to ? -h : from > g.to && i < from && i >= g.to ? h : 0;
+    c.style.transform = shift ? `translateY(${shift}px)` : '';
+  });
+}
+function endEntryDrag(g) {
+  cancelAnimationFrame(g.raf);
+  const w = activeWorkout(), id = g.card.dataset.entry;
+  if (w && g.to !== g.from) {
+    const list = w.entries, [en] = list.splice(g.from, 1);
+    list.splice(g.to, 0, en);
+    const prev = list[g.to - 1], next = list[g.to + 1];
+    en.ss = prev && next && prev.ss && prev.ss === next.ss ? prev.ss : null; // dropped inside a superset joins it
+    w.entries = normalizeSS(list);
+    S.put('workouts', w);
+  }
+  document.body.classList.remove('reordering');
+  render();
+  const card = app.querySelector(`[data-entry="${id}"]`);
+  if (card) window.scrollBy(0, card.getBoundingClientRect().top - Math.max(70, g.y - 24));
+  eatNextClick();
+}
+
+document.addEventListener('pointerdown', e => {
+  if ((e.pointerType === 'mouse' && e.button !== 0) || gesture || !e.isPrimary) return;
+  if (swipeOpen && !swipeOpen.isConnected) swipeOpen = null;
+  const wrap = e.target.closest('.swipe');
+  if (swipeOpen && !(wrap === swipeOpen && e.target.closest('.swipe-del'))) {
+    closeSwipe(); eatNextClick(); // a tap anywhere else just closes the open row
+    if (wrap !== swipeOpen) return;
+  }
+  const head = e.target.closest('.entry[data-entry] .entry-head');
+  const g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lock: false };
+  if (head && !e.target.closest('.chip, .icon-btn')) {
+    Object.assign(g, { type: 'hold', card: head.closest('.entry') });
+    g.timer = setTimeout(() => { if (gesture === g) startEntryDrag(g); }, HOLD_MS);
+  } else if (wrap && !e.target.closest('.swipe-del')) {
+    Object.assign(g, { type: 'swipe?', wrap, base: 0 });
+  } else return;
+  gesture = g;
+});
+window.addEventListener('pointermove', e => {
+  const g = gesture;
+  if (!g || e.pointerId !== g.id) return;
+  g.x = e.clientX; g.y = e.clientY;
+  const dx = g.x - g.x0, dy = g.y - g.y0;
+  if (g.type === 'hold') { if (Math.hypot(dx, dy) > SLOP) { clearTimeout(g.timer); gesture = null; } }
+  else if (g.type === 'drag') moveEntryDrag(g);
+  else if (g.type === 'swipe?') {
+    if (Math.abs(dx) > SLOP && Math.abs(dx) > Math.abs(dy)) { g.type = 'swipe'; g.lock = true; g.width = g.wrap.offsetWidth; }
+    else if (Math.abs(dy) > SLOP) gesture = null;
+  }
+  if (g.type === 'swipe') {
+    const x = Math.min(0, g.base + dx);
+    const full = -x > g.width * 0.55;
+    if (full !== g.wrap.classList.contains('full')) { g.wrap.classList.toggle('full', full); swipeSet(g.wrap, x, true); }
+    else swipeSet(g.wrap, x, false);
+  }
+});
+const endGesture = e => {
+  const g = gesture;
+  if (!g || e.pointerId !== g.id) return;
+  gesture = null;
+  clearTimeout(g.timer);
+  if (g.type === 'drag') endEntryDrag(g);
+  else if (g.type === 'swipe') {
+    eatNextClick();
+    const x = Math.min(0, g.base + (g.x - g.x0));
+    if (g.wrap.classList.contains('full') && e.type === 'pointerup') {
+      swipeSet(g.wrap, -g.width, true);
+      const id = g.wrap.closest('[data-entry]').dataset.entry, sid = g.wrap.dataset.set;
+      setTimeout(() => deleteSet(id, sid), 180);
+    } else if (-x > 40 && e.type === 'pointerup') { g.wrap.classList.remove('full'); swipeSet(g.wrap, -DEL_W, true); swipeOpen = g.wrap; }
+    else { g.wrap.classList.remove('full'); swipeSet(g.wrap, 0, true); }
+  }
+};
+window.addEventListener('pointerup', endGesture);
+window.addEventListener('pointercancel', endGesture);
+document.addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('.entry')) e.preventDefault(); });
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
