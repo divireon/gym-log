@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.27.0'; // keep in step with version.json when publishing
+const VERSION = '1.27.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1848,7 +1848,7 @@ function weekFoodHTML(tg) {
 
 // --- water ---
 const WATER_GOAL = 75; // oz, until the owner sets their own
-const WATER_QUICK = [8, 16.9, 26];
+const WATER_QUICK = [8, 16.9, 18, 26];
 const waterGoal = () => +(S.settings().food || {}).water || WATER_GOAL;
 const waterOn = t => { const d = startOfDay(t); return S.all('water').filter(w => startOfDay(w.at) === d).sort((a, b) => b.at - a.at); };
 const waterTotal = t => waterOn(t).reduce((n, w) => n + (+w.oz || 0), 0);

@@ -490,8 +490,8 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .amt-total { text-align: center; font-size: 17px; color: var(--muted); margin: 16px 0 12px; }
 .amt-total b { color: var(--text); }
 .fb.water .goal-bar i { background: var(--run); }
-.water-btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
-.water-btns .chip { padding: 7px 11px; font-size: 13px; }
+.water-btns { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+.water-btns .chip { padding: 7px 8px; font-size: 13px; }
 .water-add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .water-add-row .btn { gap: 4px; }
 .btn.ghost.reorder-btn { margin-top: 26px; color: var(--muted); }
