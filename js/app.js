@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.27.1'; // keep in step with version.json when publishing
+const VERSION = '1.27.2'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -492,6 +492,7 @@ window.addEventListener('popstate', e => {
 
 // ---------- render ----------
 function render(top = false) {
+  if (document.body.classList.contains('reordering')) return; // mid-drag: the drop renders
   let html;
   try {
     html = nav.screen ? SCREENS[nav.screen](nav.id, nav.opts) : TABS[nav.tab]();
@@ -3176,29 +3177,61 @@ function deleteSet(entryId, setId) {
   });
 }
 
+// Folding and unfolding are animated from each card's old box to its new one. The new layout is
+// applied at once; heights animate with an opposite margin so nothing else on the page moves.
+const GLIDE = 'cubic-bezier(.22, .8, .24, 1)', FOLD_MS = 320;
+const calmMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** On-screen top and height of a card, ignoring its lift scale. */
+function cardBox(c) {
+  const r = c.getBoundingClientRect(), h = c.offsetHeight;
+  return { top: r.top + (r.height - h) / 2, h };
+}
+function glideCard(c, from, to, held) {
+  if (calmMotion()) return;
+  const mb = parseFloat(getComputedStyle(c).marginBottom) || 0, opt = { duration: FOLD_MS, easing: GLIDE };
+  c.animate([{ height: `${from.h}px`, marginBottom: `${mb + to.h - from.h}px`, overflow: 'hidden' },
+    { height: `${to.h}px`, marginBottom: `${mb}px`, overflow: 'hidden' }], opt);
+  // 'add' keeps following the finger while the fold is still playing
+  c.animate([{ transform: `translateY(${from.top - to.top}px)` }, { transform: 'translateY(0)' }], { ...opt, composite: 'add' });
+  if (held) c.animate([{ scale: '1.03', zIndex: 5, position: 'relative', boxShadow: '0 14px 34px rgba(0, 0, 0, .8)' },
+    { scale: '1', zIndex: 5, position: 'relative', boxShadow: '0 0 0 rgba(0, 0, 0, 0)' }], opt);
+}
+const fadeIn = els => { if (!calmMotion()) for (const el of els) el.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: FOLD_MS, easing: 'ease-out' }); };
+
 function startEntryDrag(g) {
   const cards = [...app.querySelectorAll('.entry[data-entry]')];
   const card = g.card, from = cards.indexOf(card);
+  card.classList.remove('holding');
   if (from < 0 || cards.length < 2) { g.type = 'none'; return; }
   g.type = 'drag'; g.lock = true;
   closeSwipe();
+  const old = cards.map(cardBox);
   document.body.classList.add('reordering');
   card.classList.add('dragging');
-  const r = card.getBoundingClientRect();
-  window.scrollBy(0, r.top + r.height / 2 - g.y);
-  const tops = cards.map(c => c.getBoundingClientRect().top + window.scrollY);
-  Object.assign(g, { cards, from, to: from, h: tops[1] - tops[0], y0: g.y + window.scrollY });
-  const step = () => { // scroll when the finger nears the top or bottom edge
+  for (const c of cards) c.style.height = `${c.querySelector('.entry-head').offsetHeight + 22}px`;
+  // line the folded list up so the held card stays under the finger, with spare room if the page is too short
+  const b = cardBox(card), want = window.scrollY + b.top + b.h / 2 - g.y;
+  if (want < 0) cards[0].style.marginTop = `${-want}px`;
+  const spare = want - (document.documentElement.scrollHeight - window.innerHeight);
+  if (spare > 0) app.style.paddingBottom = `${parseFloat(getComputedStyle(app).paddingBottom) + spare + 1}px`;
+  window.scrollTo(0, Math.max(0, want));
+  const now = cards.map(cardBox);
+  Object.assign(g, { cards, from, to: from, h: now[1].top - now[0].top, y0: g.y + window.scrollY, yHold: g.y });
+  cards.forEach((c, i) => glideCard(c, old[i], now[i]));
+  const step = () => { // scroll when the finger nears an edge and there are more cards that way
     if (gesture !== g) return;
-    const edge = g.y < 90 ? -1 : g.y > window.innerHeight - 130 ? 1 : 0;
-    if (edge) { window.scrollBy(0, edge * 8); moveEntryDrag(g); }
+    const first = now[0].top + g.scroll0 - window.scrollY, last = first + g.h * cards.length;
+    const edge = Math.abs(g.y - g.yHold) < 12 ? 0 : g.y < 130 && first < 84 ? -1 : g.y > window.innerHeight - 150 && last > window.innerHeight - 90 ? 1 : 0;
+    if (edge) { window.scrollBy(0, edge * 7); moveEntryDrag(g); }
     g.raf = requestAnimationFrame(step);
   };
+  g.scroll0 = window.scrollY;
   g.raf = requestAnimationFrame(step);
 }
 function moveEntryDrag(g) {
   const { cards, from, h } = g;
-  const dy = Math.max(-from * h, Math.min((cards.length - 1 - from) * h, g.y + window.scrollY - g.y0));
+  const raw = g.y + window.scrollY - g.y0, min = -from * h, max = (cards.length - 1 - from) * h;
+  const dy = raw < min ? min + (raw - min) * .2 : raw > max ? max + (raw - max) * .2 : raw; // a little give past the ends
   g.card.style.transform = `translateY(${dy}px)`;
   g.to = Math.max(0, Math.min(cards.length - 1, from + Math.round(dy / h)));
   cards.forEach((c, i) => {
@@ -3210,23 +3243,30 @@ function moveEntryDrag(g) {
 function endEntryDrag(g) {
   cancelAnimationFrame(g.raf);
   const w = activeWorkout(), id = g.card.dataset.entry;
+  const old = new Map(g.cards.map(c => [c.dataset.entry, cardBox(c)]));
   if (w && g.to !== g.from) {
     const list = w.entries, [en] = list.splice(g.from, 1);
     list.splice(g.to, 0, en);
     const prev = list[g.to - 1], next = list[g.to + 1];
-    en.ss = prev && next && prev.ss && prev.ss === next.ss ? prev.ss : null; // dropped inside a superset joins it
+    const stays = en.ss && [prev, next].some(x => x && x.ss === en.ss); // moved within its own superset
+    if (!stays) en.ss = prev && next && prev.ss && prev.ss === next.ss ? prev.ss : null; // dropped inside a superset joins it
     w.entries = normalizeSS(list);
     S.put('workouts', w);
   }
   document.body.classList.remove('reordering');
+  app.style.paddingBottom = '';
   render();
-  const card = app.querySelector(`[data-entry="${id}"]`);
-  if (card) window.scrollBy(0, card.getBoundingClientRect().top - Math.max(70, g.y - 24));
+  const cards = [...app.querySelectorAll('.entry[data-entry]')], card = cards.find(c => c.dataset.entry === id);
+  if (card) window.scrollBy(0, card.getBoundingClientRect().top - Math.max(84, g.y - 24));
+  const now = cards.map(cardBox);
+  cards.forEach((c, i) => { const o = old.get(c.dataset.entry); if (o) glideCard(c, o, now[i], c === card); });
+  fadeIn(app.querySelectorAll('.entry > :not(.entry-head), .entry-head .chip, .entry-head .icon-btn, .ss-join-wrap, .entry ~ .stack'));
   eatNextClick();
 }
 
 document.addEventListener('pointerdown', e => {
-  if ((e.pointerType === 'mouse' && e.button !== 0) || gesture || !e.isPrimary) return;
+  if ((e.pointerType === 'mouse' && e.button !== 0) || !e.isPrimary) return;
+  if (gesture) dropStaleGesture(); // its release never reached us
   if (swipeOpen && !swipeOpen.isConnected) swipeOpen = null;
   const wrap = e.target.closest('.swipe');
   if (swipeOpen && !(wrap === swipeOpen && e.target.closest('.swipe-del'))) {
@@ -3237,6 +3277,7 @@ document.addEventListener('pointerdown', e => {
   const g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lock: false };
   if (head && !e.target.closest('.chip, .icon-btn')) {
     Object.assign(g, { type: 'hold', card: head.closest('.entry') });
+    g.card.classList.add('holding');
     g.timer = setTimeout(() => { if (gesture === g) startEntryDrag(g); }, HOLD_MS);
   } else if (wrap && !e.target.closest('.swipe-del')) {
     Object.assign(g, { type: 'swipe?', wrap, base: 0 });
@@ -3248,7 +3289,7 @@ window.addEventListener('pointermove', e => {
   if (!g || e.pointerId !== g.id) return;
   g.x = e.clientX; g.y = e.clientY;
   const dx = g.x - g.x0, dy = g.y - g.y0;
-  if (g.type === 'hold') { if (Math.hypot(dx, dy) > SLOP) { clearTimeout(g.timer); gesture = null; } }
+  if (g.type === 'hold') { if (Math.hypot(dx, dy) > SLOP) { clearTimeout(g.timer); g.card.classList.remove('holding'); gesture = null; } }
   else if (g.type === 'drag') moveEntryDrag(g);
   else if (g.type === 'swipe?') {
     if (Math.abs(dx) > SLOP && Math.abs(dx) > Math.abs(dy)) { g.type = 'swipe'; g.lock = true; g.width = g.wrap.offsetWidth; }
@@ -3266,6 +3307,7 @@ const endGesture = e => {
   if (!g || e.pointerId !== g.id) return;
   gesture = null;
   clearTimeout(g.timer);
+  if (g.card) g.card.classList.remove('holding');
   if (g.type === 'drag') endEntryDrag(g);
   else if (g.type === 'swipe') {
     eatNextClick();
@@ -3280,6 +3322,8 @@ const endGesture = e => {
 };
 window.addEventListener('pointerup', endGesture);
 window.addEventListener('pointercancel', endGesture);
+function dropStaleGesture() { if (gesture) endGesture({ type: 'pointercancel', pointerId: gesture.id }); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) dropStaleGesture(); });
 document.addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('.entry')) e.preventDefault(); });
 
 document.addEventListener('click', e => {

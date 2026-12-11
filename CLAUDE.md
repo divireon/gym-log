@@ -35,7 +35,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.27.1)
+## Features (current: v1.27.2)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -74,7 +74,7 @@ dropping between superset members joins that superset), and swipe a set left: ha
   preview data on `localhost` isn't wiped. Clear test data afterwards.
 - Use phone size (375×812). When the preview pane is hidden it pauses CSS animations/transitions
   and screenshots can be stale or cropped: measure layout with `offsetTop` / element styles
-  instead of trusting screenshots.
+  instead of trusting screenshots. `requestAnimationFrame` doesn't run at all then; pause/seek `document.getAnimations()` to check motion.
 - iPhone specifics learned the hard way: home-screen apps with a translucent status bar size the
   page short (fixed with `html { min-height: calc(100% + env(safe-area-inset-top)) }`); the keyboard
   overlays the page, so sheets are sized from `window.visualViewport` (`--vv-h` / `--vv-top`);
