@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.27.2'; // keep in step with version.json when publishing
+const VERSION = '1.28.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -446,6 +446,58 @@ function goalTitle(g) {
   }
   return 'Goal';
 }
+let goalsOpen = false;          // "Reached" list unfolded (this visit)
+const goalParty = new Set();    // goals celebrated during this visit to Progress
+const shortDate = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(new Date(t).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+function goalCard(g) {
+  const p = goalProgress(g), weekly = g.kind === 'weekly';
+  const badge = p.done ? `<span class="badge">${weekly ? 'Done this week' : 'Reached'}</span>` : `<span class="muted small">${Math.round(p.frac * 100)}%</span>`;
+  const sub = p.cur == null
+    ? (g.kind === 'bodyweight' ? 'Log your weight to track this.' : g.kind === 'lift' ? 'Log this lift to start tracking.' : 'Log a run to start tracking.')
+    : `Now ${goalFmt(g, p.cur)}${repsTag(g)}${weekly ? ' this week' : ''} · Goal ${goalFmt(g, g.target)}${repsTag(g)}`;
+  return `<button class="card goal ${p.done ? 'reached' : ''}" data-act="open" data-screen="goal" data-id="${g.id}">
+    <div class="goal-top"><b class="clamp">${esc(goalTitle(g))}</b>${badge}</div>
+    <div class="goal-bar"><i style="width:${(p.frac * 100).toFixed(1)}%"></i></div>
+    <div class="muted small">${sub}</div></button>`;
+}
+function goalPartyCard(g, anim) {
+  const bits = anim ? Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 16) * Math.PI * 2 + (i % 2) * .2, d = 70 + (i * 37) % 60;
+    return `<i style="--x:${(Math.cos(a) * d * 1.6).toFixed(0)}px;--y:${(Math.sin(a) * d).toFixed(0)}px;--r:${(i * 47) % 360}deg;--d:${(i % 4) * 40}ms;--c:${['var(--gold)', 'var(--accent)', 'var(--kcal)', '#fff'][i % 4]}"></i>`;
+  }).join('') : '';
+  return `<div class="card goal party${anim ? ' anim' : ''}">
+    ${anim ? `<div class="confetti" aria-hidden="true">${bits}</div>` : ''}
+    <div class="goal-top"><span class="party-tag">${icon('check', 14)} Goal reached${g.achievedAt ? ' · ' + shortDate(g.achievedAt) : ''}</span>
+      <button class="icon-btn" data-act="open" data-screen="goal" data-id="${g.id}" aria-label="Edit goal">${icon('chev', 18)}</button></div>
+    <b class="party-title">${esc(goalTitle(g))}</b>
+    <div class="goal-bar"><i style="width:100%"></i></div>
+    ${nextGoalBtns(g) ? `<div class="party-next"><span class="muted small">Keep going:</span>${nextGoalBtns(g)}</div>` : ''}</div>`;
+}
+/** The next step up from a reached goal. Lifts offer more weight or one more rep. */
+function nextGoals(g) {
+  const cur = goalCurrent(g);
+  switch (g.kind) {
+    case 'lift': {
+      const e = ex(g.exId), step = e && BARBELL_NAMES.test(e.name) ? 10 : 5;
+      const base = Math.max(g.target, (g.reps || 1) > 1 ? g.target : cur || 0);
+      return [{ label: `${fmtNum(Math.ceil((base + step) / 5) * 5, 1)} lb${repsTag(g)}`, target: Math.ceil((base + step) / 5) * 5, reps: g.reps || null },
+        { label: `${fmtNum(g.target, 1)} lb × ${(g.reps || 1) + 1}`, target: g.target, reps: (g.reps || 1) + 1 }];
+    }
+    case 'bodyweight': { const down = g.start != null && g.target < g.start; const t = (down ? Math.min(g.target, cur ?? g.target) - 5 : Math.max(g.target, cur ?? g.target) + 5); return [{ label: `${fmtNum(t, 1)} lb`, target: t }]; }
+    case 'run_dist': { const t = Math.max(g.target, cur || 0) + (g.target < 2 ? 0.5 : 1); return [{ label: `${fmtNum(t, 2)} mi`, target: t }]; }
+    case 'run_pace': { const t = Math.min(g.target, cur ?? g.target) - 15; return t > 120 ? [{ label: `${fmtClock(t)} /mi`, target: t }] : []; }
+  }
+  return [];
+}
+function nextGoalBtns(g, compact = false) {
+  const nx = g.nextId && S.get('goals', g.nextId);
+  if (nx && !nx.deleted) return compact ? '<span class="faint small">Next goal set</span>' : '';
+  const list = nextGoals(g);
+  if (!list.length) return '';
+  if (compact) return `<button class="chip" data-act="goal-next" data-id="${g.id}" data-i="0">Next</button>`;
+  return list.map((n, i) => `<button class="chip accent-chip" data-act="goal-next" data-id="${g.id}" data-i="${i}">${icon('plus', 14)}${esc(n.label)}</button>`).join('');
+}
+
 function checkGoals() {
   for (const g of S.all('goals')) {
     if (g.kind === 'weekly' || g.achievedAt) continue;
@@ -464,6 +516,7 @@ let ignorePop = false;
 history.replaceState({ d: 0 }, '');
 
 function go(tab) {
+  if (tab !== 'progress') { goalParty.clear(); goalsOpen = false; }
   const n = stack.length;
   stack.length = 0;
   nav = { tab, screen: null, id: null, opts: {} };
@@ -1414,6 +1467,7 @@ function viewGoal() {
       <label class="field"><span>Reps</span><input class="input" inputmode="numeric" data-bind="g-reps" value="${esc(g.repsText || '')}" placeholder="1"></label></div>`
     : `<label class="field"><span>${label}</span><input class="input" inputmode="decimal" data-bind="g-target" value="${esc(g.targetText)}" placeholder="${ph}"></label>`}
     <p class="muted small goal-now" style="margin:0 2px">${goalNowText(g)}</p>
+    ${(() => { const r = g.id && S.get('goals', g.id); return r && r.achievedAt && r.kind !== 'weekly' ? `<p class="gold small" style="margin:8px 2px 0">${icon('check', 14)} Reached ${shortDate(r.achievedAt)}. Changing the target starts it over.</p>` : ''; })()}
     ${g.id ? `<div class="stack"><button class="btn ghost danger-text block" data-act="delete-goal">Delete goal</button></div>` : ''}`;
 }
 
@@ -1477,19 +1531,28 @@ function viewProgress() {
   let h = '';
   const goals = S.all('goals').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   h += `<div class="section-head"><h2>Goals</h2><button class="btn ghost sm" data-act="open" data-screen="goal" data-id="new">${icon('plus', 18)} New</button></div>`;
-  h += goals.length ? goals.map(g => {
+  // Reached goals celebrate the first time they're seen here, stay on top for this visit, then fold into "Reached".
+  const seen = S.getMeta('goalsSeen') || {}, fresh = [];
+  const reached = [], active = [], party = [];
+  for (const g of goals) {
     const p = goalProgress(g);
-    const weekly = g.kind === 'weekly';
-    const badge = p.done ? `<span class="badge">${weekly ? 'Done this week' : 'Reached'}</span>` : `<span class="muted small">${Math.round(p.frac * 100)}%</span>`;
-    const sub = p.cur == null
-      ? (g.kind === 'bodyweight' ? 'Log your weight below to track this.' : g.kind === 'lift' ? 'Log this lift to start tracking.' : 'Log a run to start tracking.')
-      : `Now ${goalFmt(g, p.cur)}${repsTag(g)}${weekly ? ' this week' : ''} · Goal ${goalFmt(g, g.target)}${repsTag(g)}`;
-    return `<button class="card goal ${p.done ? 'reached' : ''}" data-act="open" data-screen="goal" data-id="${g.id}">
-      <div class="goal-top"><b class="clamp">${esc(goalTitle(g))}</b>${badge}</div>
-      <div class="goal-bar"><i style="width:${(p.frac * 100).toFixed(1)}%"></i></div>
-      <div class="muted small">${sub}</div></button>`;
-  }).join('') : `<div class="empty">Set a goal like “Bench 225 lb”, “Run 5 miles” or “Reach 180 lb” and track it here.</div>`;
-
+    if (g.kind === 'weekly' || !p.done) { active.push(g); continue; }
+    if (!seen[g.id]) { fresh.push(g.id); goalParty.add(g.id); }
+    (goalParty.has(g.id) ? party : reached).push(g);
+  }
+  if (fresh.length) S.setMeta('goalsSeen', { ...seen, ...Object.fromEntries(fresh.map(id => [id, Date.now()])) });
+  h += party.map(g => goalPartyCard(g, fresh.includes(g.id))).join('');
+  h += active.map(goalCard).join('');
+  if (!goals.length) h += `<div class="empty">Set a goal like “Bench 225 lb”, “Run 5 miles” or “Reach 180 lb” and track it here.</div>`;
+  else if (!active.length && !party.length) h += `<div class="empty">Every goal reached. Tap <b>Next</b> on one below, or <b>New</b>.</div>`;
+  if (reached.length) {
+    reached.sort((x, y) => (y.achievedAt || 0) - (x.achievedAt || 0));
+    h += `<button class="goals-fold" data-act="goals-fold" aria-expanded="${goalsOpen}">${icon('check', 16)}<span>Reached · ${reached.length}</span>${icon(goalsOpen ? 'down' : 'chev', 16)}</button>`;
+    if (goalsOpen) h += `<div class="card list">${reached.map(g => `
+      <div class="row-item goal-done" role="button" tabindex="0" data-act="open" data-screen="goal" data-id="${g.id}">
+        <span style="min-width:0"><span class="clamp block">${esc(goalTitle(g))}</span><small class="faint">${g.achievedAt ? 'Reached ' + shortDate(g.achievedAt) : 'Reached'}</small></span>
+        ${nextGoalBtns(g, true)}</div>`).join('')}</div>`;
+  }
   return h; };
 
   sec.consistency = () => {
@@ -3002,6 +3065,19 @@ const ACTIONS = {
     toast('Goal saved');
     checkGoals();
     back();
+  },
+  'goals-fold': () => { goalsOpen = !goalsOpen; render(); },
+  'goal-next': el => {
+    const g = S.get('goals', el.dataset.id), n = g && nextGoals(g)[Number(el.dataset.i) || 0];
+    if (!n) return;
+    const rec = { id: S.uid(), createdAt: Date.now(), kind: g.kind, exId: g.exId || null, target: n.target, reps: n.reps > 1 ? n.reps : null, prevId: g.id };
+    rec.start = goalCurrent(rec);
+    S.put('goals', rec);
+    S.put('goals', { ...g, nextId: rec.id });
+    goalParty.delete(g.id);
+    toast('New goal: ' + goalTitle(rec));
+    checkGoals();
+    render();
   },
   'delete-goal': async () => {
     if (!(await confirmBox('Delete this goal?', '', 'Delete', true))) return;
