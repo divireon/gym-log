@@ -35,7 +35,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.29.0)
+## Features (current: v1.29.1)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -52,9 +52,8 @@ Set logging is "✓ first, adjust after": ✓ always logs and starts rest (empty
 targets; if none, the set is logged blank and highlighted, Finish warns). Number cells open a
 +/− panel instead of the keyboard. In a workout, hold an exercise name to drag-reorder (cards fold to their names;
 dropping between superset members joins that superset), and swipe a set left: half shows Delete, full deletes, toast offers Undo
-(`// ---------- workout gestures ----------` in app.js; set rows are wrapped in `.swipe`). The fold/unfold is drawn by
-fixed stand-ins (`ghostFold`: top piece + stretched 1px middle + bottom cap, transform/opacity only) so no page layout runs per frame;
-the owner can ask to go back to the earlier height-animating version (commit ba4d8a5). Exercise search is a fixed-height panel pinned to the top; exercise and food search are forgiving (`searchScore` in app.js: word starts, gym abbreviations, typos, "Closest matches" fallback).
+(`// ---------- workout gestures ----------` in app.js; set rows are wrapped in `.swipe`). Tried GPU-only stand-ins for the fold (v1.29.0);
+the owner saw no difference on the iPhone (looks 60 fps either way), so it was reverted: don't redo it. Exercise search is a fixed-height panel pinned to the top; exercise and food search are forgiving (`searchScore` in app.js: word starts, gym abbreviations, typos, "Closest matches" fallback).
 
 ## Publishing a change
 

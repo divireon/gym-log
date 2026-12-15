@@ -603,14 +603,3 @@ body.reordering #app .entry.dragging { transition: scale .22s ease, box-shadow .
 .goals-fold span { flex: 1; text-align: left; }
 .goals-fold .i:first-child { color: var(--gold); }
 .goal-done .chip { flex: none; padding: 5px 11px; font-size: 13px; }
-/* stand-ins that fly while the exercise cards fold and unfold (transform/opacity only) */
-.fold-ghosts { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
-.fold-ghost { position: absolute; height: 0; will-change: transform; }
-.fold-ghost > div { position: absolute; left: 0; right: 0; display: block; border: 1px solid; will-change: transform; transform-origin: 0 0; }
-.fold-ghost .g-top { top: 0; border-bottom: 0; padding: 10px 8px 0; overflow: hidden; }
-.fold-ghost .g-top .entry-head { margin-bottom: 0; }
-.fold-ghost .g-mid { height: 1px; border-top: 0; border-bottom: 0; }
-.fold-ghost .g-bot { border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
-.fold-ghost .g-shadow { top: 0; border: 0; border-radius: var(--r); box-shadow: 0 14px 34px rgba(0, 0, 0, .8); }
-.fold-ghost.held > div:not(.g-shadow) { background: var(--surface-2) !important; border-color: var(--accent) !important; }
-body.ghosting #app .entry, body.ghosting #app .ss-join-wrap { visibility: hidden; }

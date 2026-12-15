@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.29.0'; // keep in step with version.json when publishing
+const VERSION = '1.29.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -3267,56 +3267,17 @@ function cardBox(c) {
   const r = c.getBoundingClientRect(), h = c.offsetHeight;
   return { top: r.top + (r.height - h) / 2, h };
 }
-/**
- * Fold/unfold without touching page layout per frame: the real cards jump to their new layout
- * (hidden), and light stand-ins glide from each card's old box to its new one using only
- * transform and opacity, which the phone draws on the GPU. Each stand-in is a top piece (the
- * name row), a 1px middle that stretches, and a bottom cap, so borders and corners stay crisp.
- */
-function ghostFold(pairs, opening) {
-  if (calmMotion() || !pairs.length) return null;
-  const layer = document.createElement('div');
-  layer.className = 'fold-ghosts';
-  const opt = { duration: FOLD_MS, easing: GLIDE, fill: 'both' };
-  const BOT = 11;
-  let held = null, last = null;
-  for (const { card, from, to, isHeld } of pairs) {
-    const cs = getComputedStyle(card), r = card.getBoundingClientRect();
-    const head = card.querySelector('.entry-head');
-    const TOP = 1 + 10 + head.offsetHeight; // border + top padding + name row
-    const w = document.createElement('div');
-    w.className = 'fold-ghost' + (isHeld && !opening ? ' held' : '');
-    w.style.cssText = `left:${r.left + (r.width - card.offsetWidth) / 2}px;top:${to.top}px;width:${card.offsetWidth}px;`;
-    const paint = `background:${cs.backgroundColor};border-color:${cs.borderTopColor};border-left:${cs.borderLeftWidth} solid ${cs.borderLeftColor};`;
-    const rad = (a, b) => `border-${a}-radius:${cs.getPropertyValue(`border-${a}-radius`)};border-${b}-radius:${cs.getPropertyValue(`border-${b}-radius`)};`;
-    const mid = document.createElement('div'), top = document.createElement('div'), bot = document.createElement('div');
-    mid.className = 'g-mid'; top.className = 'g-top'; bot.className = 'g-bot';
-    mid.style.cssText = paint + `top:${TOP - 1}px;`;
-    top.style.cssText = paint + rad('top-left', 'top-right') + `height:${TOP}px;`;
-    bot.style.cssText = paint + rad('bottom-left', 'bottom-right') + `top:${TOP}px;height:${BOT}px;`;
-    top.appendChild(head.cloneNode(true));
-    w.append(mid, bot, top);
-    if (isHeld) { const sh = document.createElement('div'); sh.className = 'g-shadow'; sh.style.height = `${(opening ? from : to).h}px`; w.prepend(sh); held = { w, sh }; }
-    const dy = from.top - to.top, m0 = Math.max(0, from.h - TOP - BOT), m1 = Math.max(0, to.h - TOP - BOT);
-    last = top.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], opt);
-    mid.animate([{ transform: `translateY(${dy}px) scaleY(${m0 + 2})` }, { transform: `translateY(0) scaleY(${m1 + 2})` }], opt);
-    bot.animate([{ transform: `translateY(${dy + m0}px)` }, { transform: `translateY(${m1}px)` }], opt);
-    const chips = top.querySelectorAll('.chip, .icon-btn');
-    for (const c of chips) c.animate([{ opacity: opening ? 0 : 1 }, { opacity: opening ? 1 : 0 }], { ...opt, duration: FOLD_MS * .6, easing: 'ease' });
-    if (isHeld) {
-      w.animate([{ scale: opening ? '1.03' : '1' }, { scale: opening ? '1' : '1.03' }], opt);
-      held.sh.animate([{ opacity: opening ? 1 : 0, transform: `translateY(${opening ? dy : 0}px)` }, { opacity: opening ? 0 : 1, transform: 'none' }], opt);
-    }
-    layer.appendChild(w);
-  }
-  document.body.appendChild(layer);
-  document.body.classList.add('ghosting');
-  const done = () => { layer.remove(); document.body.classList.remove('ghosting'); };
-  const timer = setTimeout(done, FOLD_MS + 600); // safety net; normally the animation's end swaps them
-  last.finished.then(() => { clearTimeout(timer); done(); }, () => {});
-  return { held: held && held.w, done: () => { clearTimeout(timer); done(); } };
+function glideCard(c, from, to, held) {
+  if (calmMotion()) return;
+  const mb = parseFloat(getComputedStyle(c).marginBottom) || 0, opt = { duration: FOLD_MS, easing: GLIDE };
+  c.animate([{ height: `${from.h}px`, marginBottom: `${mb + to.h - from.h}px`, overflow: 'hidden' },
+    { height: `${to.h}px`, marginBottom: `${mb}px`, overflow: 'hidden' }], opt);
+  // 'add' keeps following the finger while the fold is still playing
+  c.animate([{ transform: `translateY(${from.top - to.top}px)` }, { transform: 'translateY(0)' }], { ...opt, composite: 'add' });
+  if (held) c.animate([{ scale: '1.03', zIndex: 5, position: 'relative', boxShadow: '0 14px 34px rgba(0, 0, 0, .8)' },
+    { scale: '1', zIndex: 5, position: 'relative', boxShadow: '0 0 0 rgba(0, 0, 0, 0)' }], opt);
 }
-const fadeIn = els => { if (!calmMotion()) for (const el of els) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: FOLD_MS, easing: 'ease-out', fill: 'backwards' }); };
+const fadeIn = els => { if (!calmMotion()) for (const el of els) el.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: FOLD_MS, easing: 'ease-out' }); };
 
 function startEntryDrag(g) {
   const cards = [...app.querySelectorAll('.entry[data-entry]')];
@@ -3337,11 +3298,9 @@ function startEntryDrag(g) {
   window.scrollTo(0, Math.max(0, want));
   const now = cards.map(cardBox);
   Object.assign(g, { cards, from, to: from, h: now[1].top - now[0].top, y0: g.y + window.scrollY, yHold: g.y });
-  if (g.ghost) g.ghost.done();
-  g.ghost = ghostFold(cards.map((c, i) => ({ card: c, from: old[i], to: now[i], isHeld: c === card })), false);
+  cards.forEach((c, i) => glideCard(c, old[i], now[i]));
   const step = () => { // scroll when the finger nears an edge and there are more cards that way
     if (gesture !== g) return;
-    if (document.body.classList.contains('ghosting')) { g.raf = requestAnimationFrame(step); return; }
     const first = now[0].top + g.scroll0 - window.scrollY, last = first + g.h * cards.length;
     const edge = Math.abs(g.y - g.yHold) < 12 ? 0 : g.y < 130 && first < 84 ? -1 : g.y > window.innerHeight - 150 && last > window.innerHeight - 90 ? 1 : 0;
     if (edge) { window.scrollBy(0, edge * 7); moveEntryDrag(g); }
@@ -3355,7 +3314,6 @@ function moveEntryDrag(g) {
   const raw = g.y + window.scrollY - g.y0, min = -from * h, max = (cards.length - 1 - from) * h;
   const dy = raw < min ? min + (raw - min) * .2 : raw > max ? max + (raw - max) * .2 : raw; // a little give past the ends
   g.card.style.transform = `translateY(${dy}px)`;
-  if (g.ghost && g.ghost.held && g.ghost.held.isConnected) g.ghost.held.style.translate = `0 ${dy}px`;
   g.to = Math.max(0, Math.min(cards.length - 1, from + Math.round(dy / h)));
   cards.forEach((c, i) => {
     if (c === g.card) return;
@@ -3382,9 +3340,8 @@ function endEntryDrag(g) {
   const cards = [...app.querySelectorAll('.entry[data-entry]')], card = cards.find(c => c.dataset.entry === id);
   if (card) window.scrollBy(0, card.getBoundingClientRect().top - Math.max(84, g.y - 24));
   const now = cards.map(cardBox);
-  if (g.ghost) g.ghost.done();
-  ghostFold(cards.filter(c => old.has(c.dataset.entry)).map(c => ({ card: c, from: old.get(c.dataset.entry), to: now[cards.indexOf(c)], isHeld: c === card })), true);
-  fadeIn(app.querySelectorAll('.entry > :not(.entry-head), .ss-join-wrap, .entry ~ .stack'));
+  cards.forEach((c, i) => { const o = old.get(c.dataset.entry); if (o) glideCard(c, o, now[i], c === card); });
+  fadeIn(app.querySelectorAll('.entry > :not(.entry-head), .entry-head .chip, .entry-head .icon-btn, .ss-join-wrap, .entry ~ .stack'));
   eatNextClick();
 }
 
