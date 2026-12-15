@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.29.1'; // keep in step with version.json when publishing
+const VERSION = '1.29.2'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2666,15 +2666,8 @@ const ACTIONS = {
   'amt-unit': el => {
     const st = sheetState;
     if (!st || st.kind !== 'amount' || st.unit === el.dataset.u) return;
-    const f = unitFood(st.dbId), u = el.dataset.u, step = unitStep(u);
-    // Switching between sizes or pieces (2 medium -> 2 large bananas) keeps the count.
-    // Switching to or from a measure (cup, tbsp, g...) keeps about the same amount of food.
-    if (f.scanned || isMeasure(st.unit) || isMeasure(u)) {
-      const grams = (+st.qty || 0) * f.units[st.unit];
-      st.qty = Math.max(step, Math.round(grams / f.units[u] / step) * step);
-      st.qty = Math.round(st.qty * 100) / 100;
-    }
-    st.unit = u;
+    const u = el.dataset.u;
+    st.unit = u; // the number stays as typed (owner's wish); only the unit changes
     for (const b of sheetEl.querySelectorAll('.unit-chips .chip')) b.classList.toggle('on', b.dataset.u === u);
     const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = fmtQty(st.qty);
     updateAmountTotal();
