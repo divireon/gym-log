@@ -472,7 +472,7 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .fb.protein .goal-bar i { background: var(--violet); }
 .fb.over .goal-bar i { background: var(--danger); }
 .fb.over .small { color: var(--danger); }
-.btn.food-add { margin: 4px 0 0; gap: 6px; }
+.btn.food-add { margin: 4px 0 8px; gap: 6px; }
 .food-row small { font-size: 12px; }
 .food-add-btns { display: flex; gap: 8px; padding: 10px 12px 2px; }
 .food-add-btns .btn { flex: 1; gap: 4px; }

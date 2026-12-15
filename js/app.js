@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.28.0'; // keep in step with version.json when publishing
+const VERSION = '1.28.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1692,15 +1692,21 @@ function viewBodyweight() {
 const PROGRESS_SECTIONS = [['goals', 'Goals'], ['consistency', 'Consistency'], ['strength', 'Strength & records'],
   ['length', 'Workout length'], ['running', 'Running'], ['bodyweight', 'Body weight']];
 // Nutrition sections: bars that end up next to each other share one card.
-const FOOD_SECTIONS = [['kcal', 'Calories'], ['protein', 'Protein'], ['water', 'Water'], ['log', 'Food log'], ['week', 'Last 7 days']];
+const FOOD_SECTIONS = [['kcal', 'Calories'], ['protein', 'Protein'], ['water', 'Water'], ['add', 'Add food button'], ['log', 'Food log'], ['week', 'Last 7 days']];
 const SECTION_SETS = {
   progress: { list: PROGRESS_SECTIONS, order: 'progressOrder', hidden: 'progressHidden' },
   food: { list: FOOD_SECTIONS, order: 'foodOrder', hidden: 'foodHidden' },
 };
 function sectionOrder(set) {
   const c = SECTION_SETS[set], keys = c.list.map(x => x[0]);
-  const saved = (S.settings()[c.order] || []).filter(k => keys.includes(k));
-  return [...new Set([...saved, ...keys])];
+  const order = [...new Set((S.settings()[c.order] || []).filter(k => keys.includes(k)))];
+  // a section added later goes in front of the one it normally comes before
+  keys.forEach((k, i) => {
+    if (order.includes(k)) return;
+    const after = keys.slice(i + 1).find(x => order.includes(x));
+    order.splice(after ? order.indexOf(after) : order.length, 0, k);
+  });
+  return order;
 }
 const sectionHidden = set => S.settings()[SECTION_SETS[set].hidden] || [];
 const progressOrder = () => sectionOrder('progress');
@@ -1854,7 +1860,7 @@ function foodSections(day, list, kcal, protein, tg) {
         <div class="water-btns">${WATER_QUICK.map(oz => `<button class="chip" data-act="water-add" data-oz="${oz}">+${fmtNum(oz, 1)} oz</button>`).join('')}
           <button class="chip" data-act="water-sheet">More</button></div></div>`,
   };
-  const other = { log: () => foodLogHTML(day, list, today), week: () => weekFoodHTML(tg) };
+  const other = { add: () => `<button class="btn primary big block food-add" data-act="food-add">${icon('plus', 20)} Add food</button>`, log: () => foodLogHTML(day, list, today), week: () => weekFoodHTML(tg) };
   const hidden = sectionHidden('food');
   let out = '', run = [];
   const flush = () => { if (run.length) out += `<div class="card pad food-sum">${run.join('')}</div>`; run = []; };
@@ -1867,8 +1873,7 @@ function foodSections(day, list, kcal, protein, tg) {
   return out || '<div class="empty" style="margin-top:8px">All sections are hidden.</div>';
 }
 function foodLogHTML(day, list, today) {
-  return `<button class="btn primary big block food-add" data-act="food-add">${icon('plus', 20)} Add food</button>
-    <div class="section-head"><h2>${day === today ? 'Today' : 'Eaten'}${list.length ? ` · ${list.length}` : ''}</h2>
+  return `<div class="section-head"><h2>${day === today ? 'Today' : 'Eaten'}${list.length ? ` · ${list.length}` : ''}</h2>
       <button class="btn ghost sm" data-act="open" data-screen="foods">My foods</button></div>
     ${list.length ? `<div class="card list">${list.map(m => `
       <button class="row-item food-row" data-act="food-entry" data-id="${m.id}">
