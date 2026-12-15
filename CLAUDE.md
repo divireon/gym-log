@@ -53,7 +53,7 @@ targets; if none, the set is logged blank and highlighted, Finish warns). Number
 +/− panel instead of the keyboard. In a workout, hold an exercise name to drag-reorder (cards fold to their names;
 dropping between superset members joins that superset), and swipe a set left: half shows Delete, full deletes, toast offers Undo
 (`// ---------- workout gestures ----------` in app.js; set rows are wrapped in `.swipe`). Tried GPU-only stand-ins for the fold (v1.29.0);
-the owner saw no difference on the iPhone (looks 60 fps either way), so it was reverted: don't redo it. Exercise search is a fixed-height panel pinned to the top; exercise and food search are forgiving (`searchScore` in app.js: word starts, gym abbreviations, typos, "Closest matches" fallback).
+no visible difference, so it was reverted: don't redo it. Exercise search is a fixed-height panel pinned to the top; exercise and food search are forgiving (`searchScore` in app.js: word starts, gym abbreviations, typos, "Closest matches" fallback).
 
 ## Publishing a change
 
@@ -80,6 +80,8 @@ the owner saw no difference on the iPhone (looks 60 fps either way), so it was r
   page short (fixed with `html { min-height: calc(100% + env(safe-area-inset-top)) }`); the keyboard
   overlays the page, so sheets are sized from `window.visualViewport` (`--vv-h` / `--vv-top`);
   web apps can't vibrate or lower other apps' audio.
+  iOS caps web animations at 60 fps by default (Safari feature flag "Prefer Page Rendering Updates near
+  60fps"); the owner turned it off, which made animations smooth. Choppy motion on the phone is usually that cap, not the code.
 
 ## Working with the owner
 
