@@ -10,6 +10,13 @@ The owner uses it as an installed home-screen app on an iPhone 18 Pro and syncs 
 ## Stack and files
 
 Vanilla JS ES modules, no build step, no dependencies. Dark UI (pure black, teal accent), compact.
+Look since v1.30.0: iOS "Liquid Glass" style. Floating glass pill tab bar with a gliding highlight
+(`renderTabbar`, drawn once and kept; shrinks while scrolling down via `onScroll`), large titles with a small
+glass title bar (`#navbar`) once they scroll away, capsule buttons, rounder cards (`--r: 16px`), glass sheets
+with a grabber (drag down to close; a lifeless copy slides away on close: `sheetGhost`). Motion copies the
+owner's other app, divireon/isabella: `--spring` / `--smooth` linear() curves, `move()` helper, screens rise in
+with a stagger (`#app.in`, `--off` keeps redraws from replaying it), open/back slide sideways, new rows ease in,
+springy press feedback, ✓ pops (`popSel`).
 Units: lb and miles.
 
 - `index.html`, `css/styles.css`, `manifest.webmanifest`, `icons/`
@@ -35,7 +42,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.29.2)
+## Features (current: v1.30.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on

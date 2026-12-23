@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.29.2'; // keep in step with version.json when publishing
+const VERSION = '1.30.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -34,6 +34,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const pad = n => String(n).padStart(2, '0');
 const clone = o => JSON.parse(JSON.stringify(o));
 const fmtNum = (n, d = 0) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: d });
+
+// ---------- motion ----------
+// Same feel as the Isabella app: a springy curve (slight overshoot) for things that move,
+// a smooth one for things that arrive. Both live in styles.css as --spring / --smooth.
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const curve = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || 'ease-out';
+const SPRING = curve('--spring'), SMOOTH = curve('--smooth');
+function move(el, frames, ms, easing) { if (!el || calm()) return null; try { return el.animate(frames, { duration: ms, easing }); } catch { return null; } }
+const POP = [{ scale: .86 }, { scale: 1 }];
+let popSel = null; // plays once, right after the next render
+// iOS only shows :active press states when the page listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true });
 
 function fmtClock(sec) {
   sec = Math.max(0, Math.round(sec || 0));
@@ -515,11 +527,13 @@ const stack = [];
 let ignorePop = false;
 history.replaceState({ d: 0 }, '');
 
+let navDir = 0; // how the next new screen arrives: 1 slides in from the right, -1 from the left, 0 rises
 function go(tab) {
   if (tab !== 'progress') { goalParty.clear(); goalsOpen = false; }
   const n = stack.length;
   stack.length = 0;
   nav = { tab, screen: null, id: null, opts: {} };
+  navDir = 0;
   render(true);
   if (n) { ignorePop = true; history.go(-n); }
 }
@@ -528,11 +542,12 @@ function open(screen, id = null, opts = {}) {
   stack.push(nav);
   nav = { tab: nav.tab, screen, id, opts };
   history.pushState({ d: stack.length }, '');
+  navDir = 1;
   render(true);
 }
 function back() {
   if (stack.length) history.back();
-  else { nav = { ...nav, screen: null }; render(true); }
+  else { nav = { ...nav, screen: null }; navDir = -1; render(true); }
 }
 window.addEventListener('popstate', e => {
   if (!sheetEl.hidden) closeSheet();
@@ -540,7 +555,7 @@ window.addEventListener('popstate', e => {
   const d = (e.state && e.state.d) || 0;
   let changed = false;
   while (stack.length > d) { nav = stack.pop(); changed = true; }
-  if (changed) render(true);
+  if (changed) { navDir = -1; render(true); }
 });
 
 // ---------- render ----------
@@ -553,20 +568,68 @@ function render(top = false) {
     console.error(err);
     html = `${topBar('Something went wrong')}<div class="empty">${esc(err.message)}</div>`;
   }
+  // A new screen moves in once (rises on a tab, slides sideways on open/back). Redraws of the same
+  // screen don't replay it: --off skips the part that already played.
+  const now = performance.now();
+  const view = nav.screen ? `${nav.screen}:${nav.id}` : nav.tab === 'workout' ? `workout:${!!activeWorkout()}` : nav.tab;
+  const same = view === lastView;
+  const keys = same && now - enterAt > 900 ? rowKeys() : null;
+  if (!same) {
+    lastView = view; enterAt = now;
+    app.dataset.enter = navDir > 0 ? 'push' : navDir < 0 ? 'pop' : 'rise';
+    clearTimeout(enterT); enterT = setTimeout(() => app.classList.remove('in'), 1000);
+  }
+  navDir = 0;
+  app.classList.toggle('in', now - enterAt < 900 && !calm() && !Tour.running());
+  app.style.setProperty('--off', Math.round(now - enterAt) + 'ms');
   app.innerHTML = html;
+  // a few new sets or exercises on the same screen ease in where they land
+  if (keys) { const add = [...app.querySelectorAll(ROWS)].filter(el => !keys.has(rowKey(el))); if (add.length < 4) add.forEach(el => move(el, [{ opacity: 0, translate: '0 -10px', scale: .97 }, { opacity: 1, translate: '0 0', scale: 1 }], 450, SMOOTH)); }
+  if (popSel) { move(app.querySelector(popSel), POP, 500, SPRING); popSel = null; }
   renderTabbar();
   tick();
   syncWakeLock();
-  if (top) window.scrollTo(0, 0);
+  if (top) { window.scrollTo(0, 0); tabbar.classList.remove('mini'); scrollAnchor = 0; }
+  const h1 = app.querySelector(':scope > header.top:not(.sticky):not(.bar) h1');
+  navbarEl.firstElementChild.textContent = h1 ? h1.textContent : '';
+  titleEnd = h1 ? h1.offsetTop + h1.offsetHeight : Infinity;
+  onScroll();
+}
+let lastView = '', enterAt = -1e4, enterT;
+const ROWS = '.swipe[data-set], .entry[data-entry]';
+const rowKey = el => el.dataset.set ? 's' + el.dataset.set : 'e' + el.dataset.entry;
+const rowKeys = () => new Set([...app.querySelectorAll(ROWS)].map(rowKey));
+
+// The bar is drawn once and kept, so its highlight can glide from tab to tab.
+const TAB_LIST = [['workout', 'Workout', 'dumbbell'], ['food', 'Nutrition', 'food'], ['progress', 'Progress', 'chart'], ['history', 'History', 'history'], ['settings', 'Settings', 'sliders']];
+function renderTabbar() {
+  const fresh = !tabbar.firstElementChild;
+  if (fresh) tabbar.innerHTML = `<i class="tab-pill"></i>` + TAB_LIST.map(([k, label, ic]) =>
+    `<button class="tab" data-act="tab" data-tab="${k}">${icon(ic)}<span>${label}</span>${k === 'workout' ? '<i class="live"></i>' : ''}</button>`).join('');
+  tabbar.classList.toggle('has-live', !!activeWorkout());
+  const i = TAB_LIST.findIndex(([k]) => k === nav.tab);
+  tabbar.querySelectorAll('.tab').forEach((b, n) => b.classList.toggle('on', n === i));
+  const pill = tabbar.firstElementChild;
+  if (pill.style.getPropertyValue('--i') === String(i)) return;
+  if (fresh || calm()) { pill.style.transition = 'none'; pill.style.setProperty('--i', i); pill.offsetWidth; pill.style.transition = ''; }
+  else { pill.style.setProperty('--i', i); move(pill, [{ scale: '1 1' }, { scale: '1.14 .9', offset: .3 }, { scale: '1 1' }], 480, 'ease-out'); }
 }
 
-function renderTabbar() {
-  const tabs = [['workout', 'Workout', 'dumbbell'], ['food', 'Nutrition', 'food'], ['progress', 'Progress', 'chart'], ['history', 'History', 'history'], ['settings', 'Settings', 'sliders']];
-  const live = !!activeWorkout();
-  tabbar.innerHTML = tabs.map(([k, label, ic]) =>
-    `<button class="tab ${nav.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${icon(ic)}<span>${label}</span>${k === 'workout' && live ? '<i class="live"></i>' : ''}</button>`
-  ).join('');
+// Scrolling down shrinks the tab bar a little; scrolling back up brings it back. Once a big title
+// scrolls away, a small one shows in a glass bar at the top (tap it to jump back up).
+const navbarEl = document.getElementById('navbar');
+let scrollAnchor = 0, titleEnd = Infinity;
+function onScroll() {
+  const y = Math.max(0, window.scrollY);
+  if (!tabbar.classList.contains('mini')) {
+    if (y < scrollAnchor) scrollAnchor = y;
+    else if (y > scrollAnchor + 12 && y > 60) { tabbar.classList.add('mini'); scrollAnchor = y; }
+  } else if (y > scrollAnchor) scrollAnchor = y;
+  else if (y < scrollAnchor - 12 || y < 30) { tabbar.classList.remove('mini'); scrollAnchor = y; }
+  navbarEl.classList.toggle('show', y > titleEnd - navbarEl.offsetHeight + 4);
 }
+window.addEventListener('scroll', onScroll, { passive: true });
+navbarEl.addEventListener('click', () => window.scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' }));
 
 const topBar = (title, right = '') =>
   `<header class="top bar"><button class="icon-btn" data-act="back" aria-label="Back">${icon('back')}</button><div class="bar-title">${title}</div><div class="bar-right">${right}</div></header>`;
@@ -625,7 +688,7 @@ function renderRest(now = Date.now()) {
       ? `<div class="rest-bar"><i></i></div><div class="rest-row"><div class="rest-info"><span class="rest-label">Rest · ${esc(rest.label)}</span><span class="rest-time"></span></div><div class="rest-btns"><button class="btn sm ghost" data-act="rest-adj" data-d="-15">−15</button><button class="btn sm ghost" data-act="rest-adj" data-d="15">+15</button><button class="btn sm" data-act="rest-skip">Skip</button></div></div>`
       : `<div class="rest-row"><div class="rest-info"><span class="rest-label">Rest over</span><span class="rest-time">Next set</span></div><button class="btn sm" data-act="rest-skip">Dismiss</button></div>`;
   }
-  restEl.hidden = false;
+  if (restEl.hidden) { restEl.hidden = false; move(restEl, [{ opacity: 0, translate: '0 28px', scale: .94 }, { opacity: 1, translate: '0 0', scale: 1 }], 550, SPRING); }
   document.body.classList.add('has-rest');
   if (mode === 'run') {
     restEl.querySelector('.rest-time').textContent = fmtClock(Math.ceil(left));
@@ -673,21 +736,75 @@ function toastUndo(msg, undo) {
 let sheetState = null;
 /** layout: '' = bottom panel sized to its content, 'top' = fixed-height panel pinned to the top */
 function openSheet(html, state, layout = '') {
+  const cls = 'sheet' + (layout ? ' ' + layout : '');
+  // Already open in the same spot: the new content slides in sideways instead of the panel rising again.
+  const swap = !sheetEl.hidden && sheetEl.className.replace(' swap', '') === cls;
+  if (!sheetEl.hidden && !swap) sheetGhost();
   sheetState = state;
-  sheetEl.className = 'sheet' + (layout ? ' ' + layout : '');
-  sheetEl.innerHTML = `<div class="sheet-backdrop" data-act="close-sheet"></div><div class="sheet-panel">${html}</div>`;
+  sheetEl.className = cls + (swap ? ' swap' : '');
+  sheetEl.innerHTML = `<div class="sheet-backdrop" data-act="close-sheet"></div><div class="sheet-panel">${layout ? '' : '<div class="sheet-grab"></div>'}${html}</div>`;
   sheetEl.hidden = false;
   document.body.classList.add('no-scroll');
+  if (swap) for (const c of sheetEl.querySelector('.sheet-panel').children) if (!c.classList.contains('sheet-grab')) move(c, [{ opacity: 0, translate: '28px 0' }, { opacity: 1, translate: '0 0' }], 420, SMOOTH);
 }
 function closeSheet() {
   const s = sheetState;
   sheetState = null;
+  sheetGhost();
   sheetEl.hidden = true;
   sheetEl.innerHTML = '';
   document.body.classList.remove('no-scroll');
   if (s && s.kind === 'confirm') s.res(false);
   if (s && s.onClose) s.onClose();
 }
+/* The real panel closes at once, so nothing waits on motion. A lifeless copy slides away. */
+function sheetGhost() {
+  const panel = sheetEl.querySelector('.sheet-panel');
+  if (sheetEl.hidden || !panel || calm()) return;
+  const g = sheetEl.cloneNode(true), top = sheetEl.classList.contains('top');
+  g.removeAttribute('id'); g.inert = true; g.setAttribute('aria-hidden', 'true'); g.classList.add('sheet-ghost');
+  g.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'));
+  const gp = g.querySelector('.sheet-panel');
+  const from = parseFloat(panel.style.translate.split(' ')[1]) || 0; // mid-drag
+  document.body.append(g);
+  const body = panel.querySelector('.sheet-body'), gBody = gp.querySelector('.sheet-body');
+  if (body && gBody) gBody.scrollTop = body.scrollTop;
+  const to = top ? -(panel.offsetTop + panel.offsetHeight + 20) : Math.max(from, sheetEl.clientHeight - panel.offsetTop + 20);
+  gp.style.translate = `0 ${to}px`;
+  move(gp, [{ translate: `0 ${from}px` }, { translate: `0 ${to}px` }], 300, 'cubic-bezier(.4, 0, .7, .4)');
+  const b = g.querySelector('.sheet-backdrop'); b.style.opacity = 0;
+  move(b, [{ opacity: parseFloat(sheetEl.querySelector('.sheet-backdrop').style.opacity || 1) }, { opacity: 0 }], 300, 'ease-out');
+  setTimeout(() => g.remove(), 320);
+}
+/* Pull a bottom panel down by its top edge or title to close it. */
+let pull = null;
+sheetEl.addEventListener('pointerdown', e => {
+  if (e.button || sheetEl.classList.contains('top') || !e.isPrimary) return;
+  const panel = e.target.closest('.sheet-panel');
+  if (!panel || e.target.closest('button, input, select, textarea, a, .sheet-body')) return;
+  const y = e.clientY - panel.getBoundingClientRect().top;
+  if (y > 64 && !e.target.closest('.sheet-head, h3')) return;
+  pull = { y: e.clientY, t: e.timeStamp, d: 0, v: 0, panel, id: e.pointerId };
+  try { panel.setPointerCapture(e.pointerId); } catch {}
+});
+sheetEl.addEventListener('pointermove', e => {
+  if (!pull || e.pointerId !== pull.id) return;
+  const raw = e.clientY - pull.y, d = raw > 0 ? raw : -Math.sqrt(-raw) * 2; // a little give upward
+  pull.v = (d - pull.d) / Math.max(1, e.timeStamp - pull.t); pull.t = e.timeStamp; pull.d = d;
+  pull.panel.style.translate = `0 ${d}px`;
+  const b = sheetEl.querySelector('.sheet-backdrop');
+  if (b) b.style.opacity = Math.max(0, 1 - Math.max(0, d) / pull.panel.offsetHeight);
+});
+const letGo = e => {
+  if (!pull || e.pointerId !== pull.id) return;
+  const { d, v, panel } = pull; pull = null;
+  if (e.type === 'pointerup' && (d > 120 || (d > 24 && v > .5))) return closeSheet();
+  const at = panel.style.translate; panel.style.translate = '';
+  const b = sheetEl.querySelector('.sheet-backdrop'); if (b) b.style.opacity = '';
+  if (d) move(panel, [{ translate: at }, { translate: '0 0' }], 450, SPRING);
+};
+sheetEl.addEventListener('pointerup', letGo);
+sheetEl.addEventListener('pointercancel', letGo);
 function confirmBox(title, msg, ok = 'OK', danger = false, cancel = 'Cancel', extra = '') {
   return new Promise(res => {
     openSheet(`<div class="sheet-pad"><h3>${esc(title)}</h3>${msg ? `<p class="muted">${esc(msg)}</p>` : ''}${extra}
@@ -2789,6 +2906,7 @@ const ACTIONS = {
     else if (setMissing(t, s)) toast(rested ? 'Rest started. Tap the boxes to add your numbers.' : 'Tap the boxes to add your numbers.');
     else if (fresh) toast('New personal record!', 'gold');
     checkGoals();
+    popSel = `[data-set="${s.id}"] .check`;
     render();
     if (nextUp) requestAnimationFrame(() => document.querySelector(`[data-entry="${nextUp.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   },
