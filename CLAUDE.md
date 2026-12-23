@@ -17,6 +17,11 @@ with a grabber (drag down to close; a lifeless copy slides away on close: `sheet
 owner's other app, divireon/isabella: `--spring` / `--smooth` linear() curves, `move()` helper, screens rise in
 with a stagger (`#app.in`, `--off` keeps redraws from replaying it), open/back slide sideways, new rows ease in,
 springy press feedback, ✓ pops (`popSel`).
+Gotchas: `.top` is also a sheet layout class (`.sheet.top`), so page-header styles must stay scoped to `header.top`.
+`#app` has `overflow-x: clip` so sideways screen slides never widen the page; pinned header bars only fade.
+Panels that redraw their own HTML must start it with `sheetGrab()` to keep the pull handle. Toasts sit at the
+bottom above the tab bar / rest timer (above the keyboard when it's up). To test iPhone layout in the preview,
+override `--safe-t: 62px; --safe-b: 34px` at 402×874.
 Units: lb and miles.
 
 - `index.html`, `css/styles.css`, `manifest.webmanifest`, `icons/`
@@ -42,7 +47,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.30.0)
+## Features (current: v1.30.1)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on

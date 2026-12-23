@@ -53,7 +53,7 @@ body {
   overscroll-behavior-y: none; -webkit-text-size-adjust: 100%;
 }
 body.no-scroll { overflow: hidden; }
-#app { max-width: 640px; margin: 0 auto; padding: calc(var(--safe-t) + 4px) 14px calc(var(--foot) + 28px); }
+#app { max-width: 640px; margin: 0 auto; padding: calc(var(--safe-t) + 4px) 14px calc(var(--foot) + 28px); overflow-x: clip; } /* screens slide in from the side: never let that widen the page */
 body.has-rest #app { padding-bottom: calc(var(--foot) + 104px); }
 
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
@@ -75,13 +75,13 @@ p { margin: 0; }
 .i { flex: none; display: block; }
 
 /* headers */
-.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 2px 12px; }
-.top.sticky, .top.bar {
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 2px 12px; }
+header.top.sticky, header.top.bar {
   position: sticky; top: 0; z-index: 5;
   margin: calc(-1 * var(--safe-t) - 4px) -14px 0; padding: calc(var(--safe-t) + 8px) 14px 10px;
   background: rgba(0, 0, 0, .74); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
 }
-.top.sticky { margin-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+header.top.sticky { margin-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, .07); }
 
 /* small title that fades in at the top once a big title has scrolled away */
 .navbar {
@@ -94,7 +94,7 @@ p { margin: 0; }
 .navbar.show { opacity: 1; pointer-events: auto; }
 .navbar.show span { translate: 0 0; }
 body.no-scroll .navbar { pointer-events: none; }
-.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, auto); }
+header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, auto); }
 .bar .icon-btn { margin-left: -8px; color: var(--text); }
 .bar-title { text-align: center; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar-right { display: flex; justify-content: flex-end; }
@@ -202,9 +202,9 @@ body.no-scroll .navbar { pointer-events: none; }
 .ss-field { margin-bottom: 14px; }
 .ss-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 2px 6px; }
 .ss-row { display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; gap: 8px; }
-.ss-btn { height: 58px; border-radius: 12px; background: var(--surface-2); font-size: 19px; font-weight: 700; }
-.ss-btn:active { background: var(--surface-3); transform: scale(.97); }
-.ss-val { width: 100%; height: 58px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); text-align: center; font-size: 28px; font-weight: 700; outline: none; padding: 0 6px; }
+.ss-btn { height: 58px; border-radius: 16px; background: var(--surface-2); font-size: 19px; font-weight: 700; transition: scale .4s var(--spring), background-color .2s; }
+.ss-btn:active { background: var(--surface-3); scale: .94; }
+.ss-val { width: 100%; height: 58px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg); text-align: center; font-size: 28px; font-weight: 700; outline: none; padding: 0 6px; }
 .ss-val:focus { border-color: var(--accent); }
 .ss-fine { display: flex; justify-content: space-between; margin-top: 4px; }
 .ss-fine button { font-size: 13px; font-weight: 600; color: var(--muted); padding: 6px 12px; border-radius: 8px; }
@@ -287,6 +287,8 @@ body.kb-open .sheet-panel { padding-bottom: 0; }
   box-shadow: 0 -8px 40px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .08);
   border-radius: 28px 28px 0 0; padding-top: 12px; padding-bottom: var(--safe-b); animation: sheet-up .5s var(--smooth);
 }
+/* the glass panel is lighter than the page, so buttons and fields inside it step up a shade to stay visible */
+.sheet-panel { --surface-2: #23272c; --surface-3: #2c3137; --line: #2a2f35; }
 @keyframes sheet-up { from { transform: translateY(100%); } }
 @keyframes sheet-down { from { transform: translateY(-100%); } }
 /* grabber: pull the panel down by it (or by the title) to close */
@@ -439,7 +441,7 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 /* updates */
 .update-banner {
   display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-  padding: 11px 14px; margin: 0 0 12px; border-radius: 11px;
+  padding: 11px 14px; margin: 0 0 12px; border-radius: 14px;
   background: var(--accent-soft); color: var(--accent); font-size: 14px; font-weight: 500;
 }
 .update-banner b { font-weight: 700; }
@@ -456,13 +458,17 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 
 /* toast */
 .toast {
-  position: fixed; left: 50%; top: calc(var(--safe-t) + 10px); z-index: 40; max-width: calc(100% - 32px);
-  transform: translate(-50%, -22px) scale(.85); opacity: 0; pointer-events: none; transition: transform .5s var(--spring), opacity .22s;
-  background: rgba(40, 44, 49, .82); border: 1px solid var(--glass-line); padding: 10px 18px; border-radius: 999px;
+  /* sits just above the tab bar (and the rest timer), clear of the big page titles */
+  position: fixed; left: 50%; bottom: calc(var(--foot) + 14px); z-index: 40; width: max-content; max-width: calc(100% - 32px);
+  transform: translate(-50%, 18px) scale(.85); opacity: 0; pointer-events: none; transition: transform .5s var(--spring), opacity .22s;
+  background: rgba(44, 48, 54, .92); border: 1px solid var(--glass-line); padding: 10px 18px; border-radius: 999px;
   backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   font-weight: 600; font-size: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+body.has-rest .toast { bottom: calc(var(--foot) + 86px); }
+/* keyboard up (it covers the bottom on iPhone): show it just above the keyboard instead */
+body.kb-open .toast { bottom: auto; top: calc(var(--vv-top, 0px) + var(--vv-h, 100%) - 58px); }
 .toast.gold { background: var(--gold); color: #241803; border-color: transparent; }
 
 @media (max-width: 360px) {
@@ -481,7 +487,7 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 #tour { position: fixed; inset: 0; z-index: 60; touch-action: none; }
 .tour-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, .74); }
 .tour-spot {
-  position: absolute; border-radius: 12px; pointer-events: none;
+  position: absolute; border-radius: 16px; pointer-events: none;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, .74), 0 0 0 2px var(--accent);
   transition: top .25s ease, left .25s ease, width .25s ease, height .25s ease;
 }
@@ -655,6 +661,8 @@ body.reordering #app .entry.dragging { transition: scale .22s ease, box-shadow .
 #app.in > * { animation: rise .55s var(--smooth) backwards; animation-delay: calc(var(--n, 0) * 45ms - var(--off, 0ms)); }
 #app.in[data-enter="push"] > * { animation-name: push-in; animation-duration: .5s; }
 #app.in[data-enter="pop"] > * { animation-name: pop-in; animation-duration: .5s; }
+/* bars pinned to the top stay put and just fade in, so the status-bar area is never left uncovered */
+#app.in > header.top.sticky, #app.in > header.top.bar { animation-name: fade; animation-duration: .3s; }
 #app.in > :nth-child(2) { --n: 1; } #app.in > :nth-child(3) { --n: 2; } #app.in > :nth-child(4) { --n: 3; } #app.in > :nth-child(n+5) { --n: 4; }
 
 /* press feedback: things shrink a touch under the finger and spring back */

@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.30.0'; // keep in step with version.json when publishing
+const VERSION = '1.30.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -592,7 +592,7 @@ function render(top = false) {
   if (top) { window.scrollTo(0, 0); tabbar.classList.remove('mini'); scrollAnchor = 0; }
   const h1 = app.querySelector(':scope > header.top:not(.sticky):not(.bar) h1');
   navbarEl.firstElementChild.textContent = h1 ? h1.textContent : '';
-  titleEnd = h1 ? h1.offsetTop + h1.offsetHeight : Infinity;
+  bigTitle = h1;
   onScroll();
 }
 let lastView = '', enterAt = -1e4, enterT;
@@ -618,7 +618,7 @@ function renderTabbar() {
 // Scrolling down shrinks the tab bar a little; scrolling back up brings it back. Once a big title
 // scrolls away, a small one shows in a glass bar at the top (tap it to jump back up).
 const navbarEl = document.getElementById('navbar');
-let scrollAnchor = 0, titleEnd = Infinity;
+let scrollAnchor = 0, bigTitle = null;
 function onScroll() {
   const y = Math.max(0, window.scrollY);
   if (!tabbar.classList.contains('mini')) {
@@ -626,7 +626,8 @@ function onScroll() {
     else if (y > scrollAnchor + 12 && y > 60) { tabbar.classList.add('mini'); scrollAnchor = y; }
   } else if (y > scrollAnchor) scrollAnchor = y;
   else if (y < scrollAnchor - 12 || y < 30) { tabbar.classList.remove('mini'); scrollAnchor = y; }
-  navbarEl.classList.toggle('show', y > titleEnd - navbarEl.offsetHeight + 4);
+  // measured live: safe areas and fonts can settle after the screen is drawn
+  navbarEl.classList.toggle('show', !!bigTitle && bigTitle.getBoundingClientRect().bottom < navbarEl.offsetHeight - 4);
 }
 window.addEventListener('scroll', onScroll, { passive: true });
 navbarEl.addEventListener('click', () => window.scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' }));
@@ -742,7 +743,7 @@ function openSheet(html, state, layout = '') {
   if (!sheetEl.hidden && !swap) sheetGhost();
   sheetState = state;
   sheetEl.className = cls + (swap ? ' swap' : '');
-  sheetEl.innerHTML = `<div class="sheet-backdrop" data-act="close-sheet"></div><div class="sheet-panel">${layout ? '' : '<div class="sheet-grab"></div>'}${html}</div>`;
+  sheetEl.innerHTML = `<div class="sheet-backdrop" data-act="close-sheet"></div><div class="sheet-panel">${sheetGrab()}${html}</div>`;
   sheetEl.hidden = false;
   document.body.classList.add('no-scroll');
   if (swap) for (const c of sheetEl.querySelector('.sheet-panel').children) if (!c.classList.contains('sheet-grab')) move(c, [{ opacity: 0, translate: '28px 0' }, { opacity: 1, translate: '0 0' }], 420, SMOOTH);
@@ -757,6 +758,8 @@ function closeSheet() {
   if (s && s.kind === 'confirm') s.res(false);
   if (s && s.onClose) s.onClose();
 }
+/** The pull handle on bottom panels; panels that redraw themselves put it back with this. */
+function sheetGrab() { return sheetEl.classList.contains('top') ? '' : '<div class="sheet-grab"></div>'; }
 /* The real panel closes at once, so nothing waits on motion. A lifeless copy slides away. */
 function sheetGhost() {
   const panel = sheetEl.querySelector('.sheet-panel');
@@ -978,7 +981,7 @@ function renderSetSheet() {
     : t === 'cardio' ? field('sec', 'Time') + field('lvl', 'Level')
     : field('lb', t === 'bodyweight' ? 'Added weight (lb)' : 'Weight (lb)') + field('reps', 'Reps');
   const restOn = rest && rest.endAt > Date.now();
-  panel.innerHTML = `<div class="sheet-pad set-sheet">
+  panel.innerHTML = sheetGrab() + `<div class="sheet-pad set-sheet">
     <div class="ss-head">
       <div style="min-width:0"><div class="ss-title clamp">${esc(exName(en.exId))}</div>
         <div class="muted small">${burn ? `<span class="burn-text">Burn set${setLabel(en, j) === 'B' ? '' : ' ' + setLabel(en, j).slice(1)}</span>` : `Set ${setLabel(en, j)}`}${s.done ? ' · logged' : ''}${p ? ` · last time ${fmtSetShort(t, p)}` : ''}</div></div>
@@ -1836,7 +1839,7 @@ function renderSectionOrder() {
   const panel = sheetEl.querySelector('.sheet-panel');
   if (!panel || !sheetState || sheetState.kind !== 'section-order') return;
   const set = sheetState.set, order = sectionOrder(set), names = Object.fromEntries(SECTION_SETS[set].list), hidden = sectionHidden(set);
-  panel.innerHTML = `<div class="sheet-pad"><h3>Edit sections</h3><p class="muted small" style="margin:4px 0 0">Drag to reorder. Tap the eye to hide or show a section.</p>
+  panel.innerHTML = sheetGrab() + `<div class="sheet-pad"><h3>Edit sections</h3><p class="muted small" style="margin:4px 0 0">Drag to reorder. Tap the eye to hide or show a section.</p>
     <div class="card list po-list" style="margin-top:12px">${order.map(k => {
       const off = hidden.includes(k);
       return `<div class="po-row ${off ? 'off' : ''}" data-k="${k}">
@@ -2049,7 +2052,7 @@ function renderWaterSheet() {
   const panel = sheetEl.querySelector('.sheet-panel');
   if (!panel || !sheetState || sheetState.kind !== 'water') return;
   const list = waterOn(foodDayT()), lb = latestBw();
-  panel.innerHTML = `<div class="sheet-head"><div class="bar-title" style="flex:1">Water · ${dateLabel(foodDayT())}</div>
+  panel.innerHTML = sheetGrab() + `<div class="sheet-head"><div class="bar-title" style="flex:1">Water · ${dateLabel(foodDayT())}</div>
       <button class="btn ghost sm" data-act="close-sheet">Done</button></div>
     <div class="sheet-body sheet-pad">
       <div class="water-add-row">
