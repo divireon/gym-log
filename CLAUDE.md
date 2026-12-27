@@ -47,10 +47,10 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.30.1)
+## Features (current: v1.31.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
-per-exercise rest timer; lock-screen push buzz when rest ends (the in-app beep was removed on
+per-exercise rest timer; pause a workout (button next to Finish: clock stops, rest is cleared, ✓ on a set resumes; `pausedAt` + total `paused` ms on the workout, every length goes through `wLen(w)`); lock-screen push buzz when rest ends (the in-app beep was removed on
 purpose: the phone stays locked in a pocket); double-progression suggestions ("add a rep" / "add
 weight", per-exercise rep range + weight jump); stall alerts (`stallFor`: best e1RM not beaten for 21 days, 28 for barbell lifts, 42 for legs, ×1.5 after a year, needs 4+ sessions since and recent training; one bad day never triggers it; `settings.stallAlerts`, per-lift Hide in `settings.stallHide`); PRs; goals (lift goals can have reps: `reps`, e.g. 135 × 2; a reached goal celebrates once on Progress (device meta `goalsSeen`), offers Next (`nextGoals`: new goal record linked by `prevId`/`nextId`), then folds into a dated "Reached" list); strength charts; workout length;
 consistency heatmap (Sun–Sat rows, labeled); Progress and Nutrition sections reorderable + hideable (`SECTION_SETS` in app.js; `settings.progressOrder` / `progressHidden`, `foodOrder` / `foodHidden`; Nutrition bars next to each other share a card); body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;

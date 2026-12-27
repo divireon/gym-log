@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.30.1'; // keep in step with version.json when publishing
+const VERSION = '1.31.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -115,6 +115,8 @@ const P = {
   run: '<circle cx="15" cy="4.5" r="1.8"/><path d="M7 21l3.2-6.2L13.5 17v4M5.5 11.5l3-3.5 4.5 1 2 3.5 3.5 1M10.2 14.8l1.3-5.3"/>',
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5v1.5A3 3 0 0 0 8 10.5M16 6h3v1.5a3 3 0 0 1-3 3M12 13v4M8.5 20h7M10 17h4"/>',
   cloud: '<path d="M7 18h10.5a3.5 3.5 0 0 0 .4-7A5.5 5.5 0 0 0 7.3 9.6 4.2 4.2 0 0 0 7 18z"/>',
+  pause: '<path d="M9 6.5v11M15 6.5v11"/>',
+  resume: '<path d="M8.5 5.5v13l10-6.5z"/>',
   play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/>',
   pencil: '<path d="M4 20l4.2-1 10.3-10.3a2.1 2.1 0 0 0-3-3L5.2 16 4 20zM13.8 7.2l3 3"/>',
   food: '<path d="M7 3v7.5M4.5 3v5a2.5 2.5 0 0 0 5 0V3M7 10.5V21M17.5 21V3c-2.3 1.3-3.7 4-3.7 7.5V14h3.7"/>',
@@ -252,8 +254,10 @@ function wStats(w) {
     if (exType(en.exId) === 'weight') vol += (+s.lb || 0) * (+s.reps || 0);
     if (s.pr) prs++;
   }
-  return { sets, vol, prs, dur: ((w.endedAt || Date.now()) - w.startedAt) / 1000 };
+  return { sets, vol, prs, dur: wLen(w) / 1000 };
 }
+/** Workout length in ms up to `end`, leaving out time spent paused. */
+function wLen(w, end = w.endedAt || w.pausedAt || Date.now()) { return Math.max(0, end - w.startedAt - (w.paused || 0)); }
 
 function weekStreak() {
   const weeks = new Set(activities().map(weekStart));
@@ -643,7 +647,7 @@ let restMode = null;
 function tick() {
   const now = Date.now();
   const w = activeWorkout();
-  document.querySelectorAll('[data-clock="workout"]').forEach(el => { el.textContent = w ? fmtClock((now - w.startedAt) / 1000) : ''; });
+  document.querySelectorAll('[data-clock="workout"]').forEach(el => { el.textContent = w ? fmtClock(wLen(w, w.pausedAt || now) / 1000) : ''; });
   const runEls = document.querySelectorAll('[data-clock="run"]');
   if (runEls.length) {
     const t = fmtClock(runElapsed() / 1000);
@@ -1252,7 +1256,8 @@ function viewHome() {
 function viewActive(w) {
   return `<header class="top sticky wk-head">
       <div class="wk-title"><input class="title-input" data-bind="w-name" value="${esc(w.name)}" aria-label="Workout name" enterkeyhint="done">
-        <div class="muted small row" style="gap:5px">${icon('timer', 15)}<span data-clock="workout"></span></div></div>
+        <div class="muted small row wk-clock${w.pausedAt ? ' paused' : ''}" style="gap:5px">${icon(w.pausedAt ? 'pause' : 'timer', 15)}${w.pausedAt ? '<b>Paused</b> · ' : ''}<span data-clock="workout"></span></div></div>
+      <button class="icon-btn wk-pause${w.pausedAt ? ' on' : ''}" data-act="pause-workout" aria-label="${w.pausedAt ? 'Resume workout' : 'Pause workout'}">${icon(w.pausedAt ? 'resume' : 'pause', 20)}</button>
       <button class="btn primary sm" data-act="finish">Finish</button>
     </header>
     ${S.getMeta('tipLogFlow') ? '' : `<div class="tip">${icon('check', 16)}<span>Tap <b>✓</b> the moment you finish a set. That starts your rest right away. Change the numbers afterwards by tapping them.</span><button class="icon-btn" data-act="dismiss-tip" aria-label="Dismiss tip">${icon('x', 16)}</button></div>`}
@@ -1358,6 +1363,12 @@ function viewWorkoutDetail(id, opts = {}) {
 }
 
 /** When the last set of a workout was checked (null if no set has a time). */
+/** Ends a pause: the paused stretch is added to the time left out of the workout's length. */
+function resumeWorkout(w) {
+  if (!w.pausedAt) return;
+  w.paused = (w.paused || 0) + Math.max(0, Date.now() - w.pausedAt);
+  w.pausedAt = null;
+}
 function lastSetAt(w) {
   let t = 0;
   for (const en of w.entries) for (const s of en.sets) if (s.done && s.doneAt > t) t = s.doneAt;
@@ -1370,11 +1381,11 @@ function openTimeSheet(id) {
   if (!w || !w.endedAt) return;
   const last = lastSetAt(w);
   const lastOk = last && last > w.startedAt && last < w.endedAt - 60000;
-  const len = Math.max(0, Math.round((w.endedAt - w.startedAt) / 60000)); // minutes
+  const len = Math.round(wLen(w) / 60000); // minutes, paused time left out
   openSheet(`<div class="sheet-pad">
     <h3>Workout time</h3>
     <p class="muted">Forgot to tap Finish? Fix when it started and how long it took.</p>
-    ${lastOk ? `<button class="btn block" data-act="time-last" data-id="${id}" style="margin:0 0 14px">${icon('check', 18)} End at last set: ${timeOfDay(last)} (${fmtDur((last - w.startedAt) / 1000)})</button>` : ''}
+    ${lastOk ? `<button class="btn block" data-act="time-last" data-id="${id}" style="margin:0 0 14px">${icon('check', 18)} End at last set: ${timeOfDay(last)} (${fmtDur(wLen(w, last) / 1000)})</button>` : ''}
     <label class="field"><span>Started</span><input class="input" type="datetime-local" id="wt-start" value="${toLocalInput(w.startedAt)}"></label>
     <div class="field-row">
       <label class="field"><span>Hours</span><input class="input" id="wt-h" type="number" inputmode="numeric" min="0" value="${Math.floor(len / 60)}" placeholder="0"></label>
@@ -1389,7 +1400,7 @@ function setWorkoutTime(id, start, end) {
   w.startedAt = start; w.endedAt = end;
   S.put('workouts', w);
   closeSheet();
-  toast(`Workout time set to ${fmtDur((end - start) / 1000)}`);
+  toast(`Workout time set to ${fmtDur(wLen(w) / 1000)}`);
   render();
 }
 
@@ -1718,10 +1729,10 @@ function viewProgress() {
   // workout length (ignore sessions accidentally left running for hours)
   sec.length = () => {
   let h = '';
-  const timed = finished().filter(w => w.endedAt - w.startedAt < 5 * 3600 * 1000);
+  const timed = finished().filter(w => wLen(w) < 5 * 3600 * 1000);
   h += `<div class="section-head"><h2>Workout length</h2></div>`;
   if (timed.length) {
-    const mins = w => (w.endedAt - w.startedAt) / 60000;
+    const mins = w => wLen(w) / 60000;
     const recent = timed.filter(w => w.startedAt >= now - 30 * DAY);
     const avg = recent.length ? recent.reduce((a, w) => a + mins(w), 0) / recent.length : 0;
     const monthMins = timed.filter(w => w.startedAt >= monthStart).reduce((a, w) => a + mins(w), 0);
@@ -2889,6 +2900,7 @@ const ACTIONS = {
       if (s.reps === '' || s.reps == null) s.reps = h.reps ?? '';
       if (s.lb === '' || s.lb == null) s.lb = h.lb ?? '';
     }
+    if (w.pausedAt) { resumeWorkout(w); toast('Workout resumed'); }
     s.done = true;
     s.doneAt = Date.now();
     const fresh = recomputePRs(w, en.exId);
@@ -2994,6 +3006,15 @@ const ACTIONS = {
     else { renderRest(); Push.scheduleAt(rest.endAt, restAlertText(rest.label)); }
   },
   'rest-skip': () => clearRest(),
+  'pause-workout': () => {
+    const w = activeWorkout();
+    if (!w) return;
+    if (w.pausedAt) { resumeWorkout(w); toast('Workout resumed'); }
+    else { w.pausedAt = Date.now(); clearRest(); toast('Workout paused. The clock is stopped'); }
+    S.put('workouts', w);
+    popSel = '.wk-pause';
+    render();
+  },
   finish: async () => {
     const w = activeWorkout();
     if (!w) return;
@@ -3017,9 +3038,11 @@ const ACTIONS = {
     w.entries = normalizeSS(kept);
     if (finishDay) w.name = finishDay;
     // Forgot to tap Finish? If the last set was long ago, offer to end the workout there.
-    const last = lastSetAt(w), idle = last ? Date.now() - last : 0;
-    w.endedAt = idle > 45 * 60000 && await confirmBox('Forgot to finish?', `Your last set was at ${timeOfDay(last)}, ${fmtDur(idle / 1000)} ago. End the workout then instead of now?`, 'End at last set', false, 'End now')
-      ? last : Date.now();
+    // Finishing while paused ends the workout when it was paused.
+    const stop = w.pausedAt || Date.now(), last = lastSetAt(w), idle = last ? stop - last : 0;
+    w.endedAt = idle > 45 * 60000 && await confirmBox('Forgot to finish?', `Your last set was at ${timeOfDay(last)}, ${fmtDur(idle / 1000)} ago. End the workout then instead of now?`, 'End at last set', false, w.pausedAt ? 'End at pause' : 'End now')
+      ? last : stop;
+    w.pausedAt = null;
     S.put('workouts', w);
     S.setMeta('activeWorkoutId', null);
     clearRest();
@@ -3063,7 +3086,8 @@ const ACTIONS = {
     const len = h * 60 + m;
     if (!start || isNaN(start)) return toast('Pick a start time');
     if (!len) return toast('Enter how long the workout took');
-    setWorkoutTime(el.dataset.id, start, start + len * 60000);
+    const w = S.get('workouts', el.dataset.id);
+    setWorkoutTime(el.dataset.id, start, start + len * 60000 + (w && w.paused || 0)); // typed length excludes pauses
   },
   'delete-workout': async el => {
     if (!(await confirmBox('Delete this workout?', 'This can’t be undone.', 'Delete', true))) return;
