@@ -14,7 +14,7 @@ Vanilla JS ES modules, no build step, no dependencies. Dark UI, compact. Default
 `applyTheme()` (called from `render`, skipped in demo mode) sets CSS variables on `<html>`, saves them in localStorage
 `gym.theme`, and an inline script in index.html applies them before first paint. Accents that clash with a fixed color
 swap it (blue → runs teal, orange → burn rose, violet → protein pink, red → deeper danger, gold → PRs silver).
-Never hard-code theme colors in CSS: use the variables (`--accent-rgb`, `--bg-rgb`, `--sheet-*`, `--rest-bg`, ...).
+Never hard-code theme colors in CSS: use the variables (`--accent-rgb`, `--gold-rgb`, `--bg-rgb`, `--sheet-*`, `--rest-bg`, `--danger-fill` for solid red buttons, ...). Each background brings its own greys (`--muted`, `--faint`, `--sheet-muted`, `--sheet-faint`), so small text stays readable in all 24 looks (at least 4:1).
 Look since v1.30.0: iOS "Liquid Glass" style. Floating glass pill tab bar with four tabs (Workout, Nutrition, Progress, History) and a gliding highlight; Settings is a screen (`open('settings')` / `openSettings()`) reached from the gear at the top right of the Workout page and next to Pause in a running workout (owner's wish, v1.33.0)
 (`renderTabbar`, drawn once and kept; shrinks while scrolling down via `onScroll`), large titles with a small
 glass title bar (`#navbar`) once they scroll away, capsule buttons, rounder cards (`--r: 16px`), glass sheets
@@ -24,7 +24,8 @@ with a stagger (`#app.in`, `--off` keeps redraws from replaying it), open/back s
 springy press feedback, ✓ pops (`popSel`).
 Gotchas: `.top` is also a sheet layout class (`.sheet.top`), so page-header styles must stay scoped to `header.top`.
 `#app` has `overflow-x: clip` so sideways screen slides never widen the page; pinned header bars only fade.
-Panels that redraw their own HTML must start it with `sheetGrab()` to keep the pull handle. Toasts sit at the
+Panels that redraw their own HTML must start it with `sheetGrab()` to keep the pull handle. Opening a panel clears an older toast (one with Undo moves to the top instead).
+Navigation: `go` / `open` / `back(n)` change the screen at once and `syncHistory()` makes the browser history follow; `popstate` is only for the user's own swipe back. Toasts sit at the
 bottom above the tab bar / rest timer (above the keyboard when it's up). To test iPhone layout in the preview,
 override `--safe-t: 62px; --safe-b: 34px` at 402×874.
 Units: lb and miles.
@@ -41,7 +42,10 @@ Units: lb and miles.
   `js/demo.js` (tutorial sample data), `js/foods-db.js` (~210 everyday foods per 100 g with common units, ids `db_<slug>`), `js/tour.js` (spotlight tour engine; steps are `TOUR_STEPS` in app.js),
   `js/barcode.js` (own EAN-13/UPC-A decoder for iOS, which has no BarcodeDetector; the app uses the native detector when present).
 - `js/config.js` — Supabase URL, publishable key, VAPID public key (all public by design).
-- `sw.js` — offline cache (stale-while-revalidate, always fetches fresh with no-cache/reload).
+- `sw.js` — offline copy, served first. It is only ever replaced as a whole, once every file has arrived (refreshed in the
+  background after a launch; `downloadApp()` / `applyUpdate()` in app.js do the same for an update), so a bad connection can't
+  leave half an old and half a new app. Never go back to refreshing file by file. Only `gym-log-*` caches are ever deleted:
+  the owner's other app shares the same github.io address, and so the same cache storage.
 - `version.json` — read live by the app's update check ("Update available" banner).
 - `supabase/setup.sql` (sync table + RLS + guard trigger), `supabase/push.sql` (rest_alerts,
   push_subscriptions, pg_cron every 2 s + pg_net → Edge Function), `supabase/functions/rest-push/index.ts`
@@ -52,10 +56,10 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.35.0)
+## Features (current: v1.36.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
-per-exercise rest timer; pause a workout (button next to Finish: clock stops, rest is cleared, ✓ on a set resumes; `pausedAt` + total `paused` ms on the workout, every length goes through `wLen(w)`); lock-screen push buzz when rest ends (the in-app beep was removed on
+per-exercise rest timer; pause a workout (button next to Finish: clock stops, rest is cleared, ✓ on a set resumes; `pausedAt` + total `paused` ms + `breaks` ([from, to] pairs) on the workout, every length goes through `wLen(w)`, and `endForLen()` turns a length back into an end time); lock-screen push buzz when rest ends (the in-app beep was removed on
 purpose: the phone stays locked in a pocket); double-progression suggestions ("add a rep" / "add
 weight", per-exercise rep range + weight jump); stall alerts (`stallFor`: best e1RM not beaten for 21 days, 28 for barbell lifts, 42 for legs, ×1.5 after a year, needs 4+ sessions since and recent training; one bad day never triggers it; `settings.stallAlerts`, per-lift Hide in `settings.stallHide`); PRs; goals (lift goals can have reps: `reps`, e.g. 135 × 2; a reached goal celebrates once on Progress (device meta `goalsSeen`), offers Next (`nextGoals`: new goal record linked by `prevId`/`nextId`), then folds into a dated "Reached" list; deleting or fixing the entry that reached it un-reaches it via `checkGoals`/`goalStillMet`); strength charts; workout length;
 consistency heatmap (Sun–Sat rows, labeled); Progress and Nutrition sections reorderable + hideable (`SECTION_SETS` in app.js; `settings.progressOrder` / `progressHidden`, `foodOrder` / `foodHidden`; Nutrition bars next to each other share a card); body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
@@ -86,7 +90,7 @@ no visible difference, so it was reverted: don't redo it. Exercise search is a f
 
 ## Testing
 
-- Preview: `.claude/launch.json` runs `python -m http.server 5173 --bind 127.0.0.1`.
+- Preview: `.claude/launch.json` runs `python -m http.server 5173 --bind 127.0.0.1` (on the Mac the command is `python3`).
   The service worker is skipped on localhost/127.0.0.1 unless the URL has `?sw=1`.
 - Test on `http://127.0.0.1:5173` (a different origin from `localhost`), so the owner's own
   preview data on `localhost` isn't wiped. Clear test data afterwards.

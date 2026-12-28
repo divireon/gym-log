@@ -1,8 +1,10 @@
-// Offline support: serve the app from a local copy instantly, and refresh that copy from the server
-// in the background. Every download asks the server for the newest file ("no-cache" / "reload"),
-// so a fresh publish is never hidden behind the browser's own short-term cache.
+// Offline support: serve the app from a local copy instantly, and refresh that copy in the background
+// after each launch. The copy only ever changes as a whole, once every file has arrived: refreshing file
+// by file could, on a bad connection, leave half an old and half a new app, which may not start at all.
+// Every download asks the server for the newest file ("no-cache" / "reload"), so a fresh publish is never
+// hidden behind the browser's own short-term cache.
 // Bump CACHE whenever you publish (and bump version.json + VERSION in js/app.js).
-const CACHE = 'gym-log-v61';
+const CACHE = 'gym-log-v62';
 const ASSETS = [
   './', 'index.html', 'css/styles.css',
   'js/app.js', 'js/store.js', 'js/seed.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'js/barcode.js',
@@ -20,10 +22,27 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      // other apps published on the same site (github.io) keep their own copies
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('gym-log-') && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
+
+let refreshing = null;
+function refreshCopy() {
+  return refreshing ||= (async () => {
+    await new Promise(r => setTimeout(r, 3000)); // let the launch finish first
+    const files = await Promise.all(ASSETS.map(async u => {
+      const res = await fetch(u, { cache: 'no-cache' });
+      if (!res.ok) throw new Error('missing ' + u);
+      await res.clone().arrayBuffer(); // all of it, not just the start
+      return [u, res];
+    }));
+    if (!(await caches.has(CACHE))) return; // a newer version took over meanwhile
+    const cache = await caches.open(CACHE);
+    await Promise.all(files.map(([u, res]) => cache.put(u, res)));
+  })().catch(() => {}).finally(() => { refreshing = null; }); // offline or incomplete: keep the copy we have
+}
 
 self.addEventListener('message', e => {
   if (e.data === 'skipWaiting') self.skipWaiting();
@@ -57,20 +76,20 @@ self.addEventListener('fetch', e => {
   if (url.pathname.endsWith('/version.json')) return;                  // update checks always go to the network
 
   const forceFresh = req.cache === 'reload' || req.cache === 'no-store';
-  const fetchFresh = () => fetch(url.href, { cache: forceFresh ? 'reload' : 'no-cache', credentials: 'same-origin' });
-
+  if (req.mode === 'navigate') e.waitUntil(refreshCopy());
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const key = req.mode === 'navigate' ? 'index.html' : req;
-    const fresh = fetchFresh().then(res => {
-      if (res.ok) cache.put(key, res.clone());
-      return res;
-    }).catch(() => null);
-
-    if (forceFresh) return (await fresh) || (await cache.match(key, { ignoreSearch: true })) || new Response('Offline', { status: 503 });
-
     const cached = await cache.match(key, { ignoreSearch: true });
-    if (cached) { e.waitUntil(fresh); return cached; }
-    return (await fresh) || new Response('Offline', { status: 503 });
+    if (cached && !forceFresh) return cached;
+    const fresh = await fetch(url.href, { cache: forceFresh ? 'reload' : 'no-cache', credentials: 'same-origin' }).catch(() => null);
+    if (fresh && (fresh.ok || !cached)) {
+      if (!cached && fresh.ok) await cache.put(key, fresh.clone());
+      return fresh;
+    }
+    if (!cached) return new Response('Offline', { status: 503 });
+    const headers = new Headers(cached.headers);
+    headers.set('x-offline-copy', '1'); // tells applyUpdate this isn't the new file
+    return new Response(cached.body, { status: 200, headers });
   })());
 });

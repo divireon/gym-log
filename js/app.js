@@ -1,14 +1,14 @@
 import * as S from './store.js';
 import { SEED_EXERCISES } from './seed.js';
 import { FOOD_DB, FOOD_BY_ID } from './foods-db.js';
-import { scanCanvas, nativeDetector, checksumOk } from './barcode.js';
+import { scanCanvas, nativeDetector } from './barcode.js';
 import { lineChart, sparkline } from './charts.js';
 import * as Sync from './sync.js';
 import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.35.0'; // keep in step with version.json when publishing
+const VERSION = '1.36.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -90,6 +90,21 @@ const timeOfDay = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeri
 const e1rm = (lb, reps) => (lb > 0 && reps > 0 ? (reps === 1 ? lb : lb * (1 + reps / 30)) : 0);
 const fmtPace = (sec, mi) => (mi > 0 && sec > 0 ? fmtClock(sec / mi) : '—');
 const num = v => (v === '' || v == null ? '' : v);
+/** A number as typed. "2,5" is 2.5, but "1,200" is twelve hundred (unless this phone writes decimals with a comma). */
+const COMMA_DECIMAL = (1.5).toLocaleString().includes(',');
+function toNum(v) {
+  let s = String(v ?? '').trim();
+  if (!COMMA_DECIMAL && /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, '');
+  const n = parseFloat(s.replace(',', '.'));
+  return isFinite(n) ? n : NaN;
+}
+/** A number for a text box: at most 2 decimals and never "1,010", which would read back as 1.01. */
+const boxNum = n => String(Math.round((+n || 0) * 100) / 100);
+/** The next round amount up (d > 0) or down (d < 0). "−" never makes a small amount bigger. */
+function stepAmount(q, step, d) {
+  const n = d > 0 ? Math.floor(q / step + 1e-9) * step + step : Math.ceil(q / step - 1e-9) * step - step;
+  return n > 0 ? Math.round(n * 100) / 100 : q > 0 ? q : step;
+}
 
 // ---------- icons ----------
 const P = {
@@ -257,8 +272,24 @@ function wStats(w) {
   }
   return { sets, vol, prs, dur: wLen(w) / 1000 };
 }
+/**
+ * Time paused before `end`. `breaks` holds each pause as [from, to], so ending a workout at its last
+ * set only leaves out the pauses before that set. (Workouts from before v1.36.0 only have the total.)
+ */
+function pausedMs(w, end) {
+  const br = w.breaks || [];
+  const loose = Math.max(0, (w.paused || 0) - br.reduce((n, [a, b]) => n + b - a, 0));
+  return br.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, end) - Math.max(a, w.startedAt)), loose);
+}
 /** Workout length in ms up to `end`, leaving out time spent paused. */
-function wLen(w, end = w.endedAt || w.pausedAt || Date.now()) { return Math.max(0, end - w.startedAt - (w.paused || 0)); }
+function wLen(w, end = w.endedAt || w.pausedAt || Date.now()) { return Math.max(0, end - w.startedAt - pausedMs(w, end)); }
+/** When a workout that started at w.startedAt has to end to come out at `len` ms, pauses left out. */
+function endForLen(w, len) {
+  const br = (w.breaks || []).slice().sort((x, y) => x[0] - y[0]);
+  let end = w.startedAt + len + Math.max(0, (w.paused || 0) - br.reduce((n, [a, b]) => n + b - a, 0));
+  for (const [a, b] of br) if (b > w.startedAt && a < end) end += b - Math.max(a, w.startedAt);
+  return end;
+}
 
 function weekStreak() {
   const weeks = new Set(activities().map(weekStart));
@@ -545,37 +576,56 @@ function checkGoals() {
 // ---------- navigation ----------
 let nav = { tab: 'workout', screen: null, id: null, opts: {} };
 const stack = [];
-let ignorePop = false;
 history.replaceState({ d: 0 }, '');
+
+// The browser's own history mirrors `stack`, so swiping back works. Going back in it takes a moment
+// (popstate arrives later) while adding to it is instant. Only one step back is ever on its way, and
+// anything opened meanwhile is added once it lands. Otherwise the two get out of step and Back does nothing.
+let histAt = 0;       // how many screens deep the browser's history is
+let goingBack = null; // a history.go() is on its way (timer, in case the browser never answers)
+function syncHistory() {
+  if (goingBack) return;
+  if (histAt > stack.length) {
+    goingBack = setTimeout(landed, 1000);
+    history.go(stack.length - histAt);
+  } else while (histAt < stack.length) history.pushState({ d: ++histAt }, '');
+}
+function landed() {
+  clearTimeout(goingBack); goingBack = null;
+  histAt = (history.state && history.state.d) || 0;
+  syncHistory();
+}
 
 let navDir = 0; // how the next new screen arrives: 1 slides in from the right, -1 from the left, 0 rises
 function go(tab) {
   if (tab !== 'progress') { goalParty.clear(); goalsOpen = false; }
-  const n = stack.length;
   stack.length = 0;
   nav = { tab, screen: null, id: null, opts: {} };
   navDir = 0;
   render(true);
-  if (n) { ignorePop = true; history.go(-n); }
+  syncHistory();
 }
 function open(screen, id = null, opts = {}) {
   if (ON_OPEN[screen]) ON_OPEN[screen](id);
   stack.push(nav);
   nav = { tab: nav.tab, screen, id, opts };
-  history.pushState({ d: stack.length }, '');
   navDir = 1;
   render(true);
+  syncHistory();
 }
-function back() {
-  if (stack.length) history.back();
-  else { nav = { ...nav, screen: null }; navDir = -1; render(true); }
+function back(n = 1) {
+  if (!stack.length) nav = { ...nav, screen: null };
+  while (n-- > 0 && stack.length) nav = stack.pop();
+  navDir = -1;
+  render(true);
+  syncHistory();
 }
 window.addEventListener('popstate', e => {
+  if (goingBack) { landed(); return; } // our own step back: the screen has already changed
   if (!sheetEl.hidden) closeSheet();
-  if (ignorePop) { ignorePop = false; return; }
-  const d = (e.state && e.state.d) || 0;
+  histAt = (e.state && e.state.d) || 0;
   let changed = false;
-  while (stack.length > d) { nav = stack.pop(); changed = true; }
+  while (stack.length > histAt) { nav = stack.pop(); changed = true; }
   if (changed) { navDir = -1; render(true); }
 });
 
@@ -588,22 +638,23 @@ const ACCENTS = {
   volt: ['Volt', '#c8f04a', '#a8d020', '#1a2400'],
   orange: ['Orange', '#ff8a3d', '#f06c14', '#2a1200', { '--burn': '#fb7185', '--burn-soft': 'rgba(251, 113, 133, .14)' }, 'Burn sets switch to rose so they stand apart from the accent.'],
   violet: ['Violet', '#a78bfa', '#8b5cf6', '#1a0f3d', { '--violet': '#f472b6' }, 'Protein bars switch to pink so they stand apart from the accent.'],
-  red: ['Red', '#ff5a66', '#e63946', '#2b0508', { '--danger': '#dc2626' }, 'Delete buttons use a deeper red.'],
+  red: ['Red', '#ff5a66', '#e63946', '#2b0508', { '--danger': '#ef4444', '--danger-fill': '#b91c1c' }, 'Delete buttons use a deeper red.'],
   pink: ['Pink', '#f472b6', '#ec4899', '#2b0a1c'],
-  gold: ['Gold', '#f5c542', '#e0a800', '#2a1f00', { '--gold': '#d4dce4', '--gold-soft': 'rgba(212, 220, 228, .12)' }, 'Records (PRs) switch to silver so they stand apart from the accent.'],
+  gold: ['Gold', '#f5c542', '#e0a800', '#2a1f00', { '--gold': '#d4dce4', '--gold-rgb': '212, 220, 228', '--gold-soft': 'rgba(212, 220, 228, .12)' }, 'Records (PRs) switch to silver so they stand apart from the accent.'],
 };
-const THEME_DEFAULTS = { '--run': '#60a5fa', '--burn': '#fb923c', '--burn-soft': 'rgba(251, 146, 60, .14)', '--violet': '#a78bfa', '--danger': '#f87171', '--gold': '#f5b942', '--gold-soft': 'rgba(245, 185, 66, .14)' };
+const THEME_DEFAULTS = { '--run': '#60a5fa', '--burn': '#fb923c', '--burn-soft': 'rgba(251, 146, 60, .14)', '--violet': '#a78bfa', '--danger': '#f87171', '--danger-fill': '#dc2626', '--gold': '#f5b942', '--gold-rgb': '245, 185, 66', '--gold-soft': 'rgba(245, 185, 66, .14)' };
 const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const mixHex = (a, b, p) => { const A = hexRGB(a), B = hexRGB(b); return '#' + A.map((v, i) => Math.round(B[i] + (v - B[i]) * p).toString(16).padStart(2, '0')).join(''); };
 const rgbOf = h => hexRGB(h).join(', ');
+// t1/t2: secondary and small grey text; st1/st2: the same inside panels. Lighter backgrounds need lighter greys to stay readable.
 const BGS = {
-  black: ['Pure black', () => ({ bg: '#000000', s1: '#0e1012', s2: '#16191c', s3: '#1f2327', line: '#1c2024', glass: 'rgba(28, 31, 35, .62)', rest: 'rgba(34, 38, 43, .8)', live: '#1c1f23', sheet: 'rgba(22, 25, 28, .86)', ss2: '#23272c', ss3: '#2c3137', sline: '#2a2f35', tour: '#2c333a' })],
-  charcoal: ['Charcoal', () => ({ bg: '#121214', s1: '#1c1c1f', s2: '#26262a', s3: '#303035', line: '#2a2a2e', glass: 'rgba(46, 46, 51, .66)', rest: 'rgba(48, 48, 53, .84)', live: '#2e2e33', sheet: 'rgba(38, 38, 42, .88)', ss2: '#323237', ss3: '#3b3b41', sline: '#3a3a40', tour: '#3a3a40' })],
+  black: ['Pure black', () => ({ bg: '#000000', s1: '#0e1012', s2: '#16191c', s3: '#1f2327', line: '#1c2024', glass: 'rgba(28, 31, 35, .62)', rest: 'rgba(34, 38, 43, .8)', live: '#1c1f23', sheet: 'rgba(22, 25, 28, .86)', ss2: '#23272c', ss3: '#2c3137', sline: '#2a2f35', tour: '#2c333a', t1: '#8e969f', t2: '#777f89', st1: '#9aa2ab', st2: '#848c96' })],
+  charcoal: ['Charcoal', () => ({ bg: '#121214', s1: '#1c1c1f', s2: '#26262a', s3: '#303035', line: '#2a2a2e', glass: 'rgba(46, 46, 51, .66)', rest: 'rgba(48, 48, 53, .84)', live: '#2e2e33', sheet: 'rgba(38, 38, 42, .88)', ss2: '#323237', ss3: '#3b3b41', sline: '#3a3a40', tour: '#3a3a40', t1: '#a0a8b1', t2: '#878f99', st1: '#a8b0b8', st2: '#939ba5' })],
   tinted: ['Tinted', a => {
     const m = (b, p) => mixHex(a, b, p), glass = m('#26262a', .14), rest = m('#2a2a2e', .14), sheet = m('#1e1e22', .12);
     return { bg: m('#050505', .07), s1: m('#0f0f11', .10), s2: m('#19191c', .15), s3: m('#222226', .18), line: m('#1c1c1f', .14),
       glass: `rgba(${rgbOf(glass)}, .66)`, rest: `rgba(${rgbOf(rest)}, .84)`, live: rest, sheet: `rgba(${rgbOf(sheet)}, .88)`,
-      ss2: m('#2a2a2f', .15), ss3: m('#333338', .16), sline: m('#313136', .15), tour: m('#313136', .15) };
+      ss2: m('#2a2a2f', .15), ss3: m('#333338', .16), sline: m('#313136', .15), tour: m('#313136', .15), t1: '#a6aeb6', t2: '#8d959f', st1: '#aeb6be', st2: '#9aa2ac' };
   }],
 };
 const themeOf = st => [ACCENTS[st.accent] ? st.accent : 'teal', BGS[st.bg] ? st.bg : 'black'];
@@ -618,7 +669,8 @@ function applyTheme() {
     '--accent': a[1], '--accent-rgb': rgbOf(a[1]), '--accent-strong': a[2], '--on-accent': a[3],
     '--bg': b.bg, '--bg-rgb': rgbOf(b.bg), '--surface': b.s1, '--surface-2': b.s2, '--surface-3': b.s3, '--line': b.line,
     '--glass': b.glass, '--rest-bg': b.rest, '--live-ring': b.live, '--sheet-bg': b.sheet,
-    '--sheet-s2': b.ss2, '--sheet-s3': b.ss3, '--sheet-line': b.sline, '--tour-line': b.tour };
+    '--sheet-s2': b.ss2, '--sheet-s3': b.ss3, '--sheet-line': b.sline, '--tour-line': b.tour,
+    '--muted': b.t1, '--faint': b.t2, '--sheet-muted': b.st1, '--sheet-faint': b.st2 };
   const root = document.documentElement.style;
   for (const k in v) root.setProperty(k, v[k]);
   const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = b.bg;
@@ -719,8 +771,10 @@ const notFound = () => `${topBar('')}<div class="empty">This item no longer exis
 let rest = S.getMeta('rest') || null;
 let restMode = null;
 
+let drawnDay = startOfDay(Date.now()); // "Today" on screen means this day
 function tick() {
   const now = Date.now();
+  if (startOfDay(now) !== drawnDay) { drawnDay = startOfDay(now); safeRender(); } // past midnight: redraw, so today is today
   const w = activeWorkout();
   document.querySelectorAll('[data-clock="workout"]').forEach(el => { el.textContent = w ? fmtClock(wLen(w, w.pausedAt || now) / 1000) : ''; });
   const runEls = document.querySelectorAll('[data-clock="run"]');
@@ -821,6 +875,8 @@ function openSheet(html, state, layout = '') {
   // Already open in the same spot: the new content slides in sideways instead of the panel rising again.
   const swap = !sheetEl.hidden && sheetEl.className.replace(' swap', '') === cls;
   if (!sheetEl.hidden && !swap) sheetGhost();
+  // An older message would sit on the panel's buttons. One with Undo stays, moved to the top (see styles.css).
+  if (sheetEl.hidden && !toastEl.classList.contains('act')) { clearTimeout(toastT); toastEl.className = 'toast'; }
   sheetState = state;
   sheetEl.className = cls + (swap ? ' swap' : '');
   sheetEl.innerHTML = `<div class="sheet-backdrop" data-act="close-sheet"></div><div class="sheet-panel">${sheetGrab()}${html}</div>`;
@@ -1107,7 +1163,7 @@ function onSetSheetInput(el) {
     const sec = parseClock(v, c && c.t === 'cardio' ? 'min' : 'sec');
     sheetState.draft.sec = v === '' ? '' : (sec ?? sheetState.draft.sec);
   } else {
-    const n = parseFloat(v.replace(',', '.'));
+    const n = Math.max(0, toNum(v));
     sheetState.draft[f] = v === '' ? '' : (isNaN(n) ? sheetState.draft[f] : (f === 'reps' ? Math.round(n) : f === 'lvl' ? Math.round(n * 10) / 10 : n));
   }
   applySetDraft();
@@ -1136,8 +1192,8 @@ function openRestSheet(exId) {
 }
 
 // ---------- workout flow ----------
-function defaultWorkoutName() {
-  const h = new Date().getHours();
+function defaultWorkoutName(t = Date.now()) {
+  const h = new Date(t).getHours();
   return h < 12 ? 'Morning workout' : h < 17 ? 'Afternoon workout' : 'Evening workout';
 }
 // Workout "day" names. A freestyle workout is named from its exercises when you finish
@@ -1164,7 +1220,8 @@ function guessDay(entries) {
   return 'Full body';
 }
 /** The day chip to preselect: the current name if it's a day, a guess if it's still the time-of-day name. */
-const dayFor = (name, entries) => DAYS.includes(name) ? name : TIME_NAME.test(name || '') ? guessDay(entries) : null;
+const dayFor = (name, entries) => DAYS.includes(name) ? name : !(name || '').trim() || TIME_NAME.test(name) ? guessDay(entries) : null;
+const wName = w => (w.name || '').trim() || 'Workout'; // the name box can be cleared
 const dayChips = (sel, act, id = '') => `<div class="chips day-chips">${DAYS.map(d =>
   `<button class="chip ${d === sel ? 'on' : ''}" data-act="${act}" data-day="${d}"${id ? ` data-id="${id}"` : ''}>${d}</button>`).join('')}</div>`;
 /** Rename finished workouts and routines still called "Morning/Afternoon/Evening workout" from their exercises. */
@@ -1422,7 +1479,7 @@ function viewWorkoutDetail(id, opts = {}) {
   const st = wStats(w);
   return `${topBar('')}
     ${opts.summary ? `<div class="banner">${icon('check')} Workout saved${st.prs ? ` · ${st.prs} new PR${st.prs > 1 ? 's' : ''}` : ''}</div>` : ''}
-    <div class="detail-title"><button class="title-edit" data-act="edit-day" data-id="${w.id}" aria-label="Change workout type"><h2>${esc(w.name)}</h2>${icon('pencil', 16)}</button><div class="muted">${dateLabel(w.startedAt)} · ${timeOfDay(w.startedAt)}</div></div>
+    <div class="detail-title"><button class="title-edit" data-act="edit-day" data-id="${w.id}" aria-label="Change workout type"><h2>${esc(wName(w))}</h2>${icon('pencil', 16)}</button><div class="muted">${dateLabel(w.startedAt)} · ${timeOfDay(w.startedAt)}</div></div>
     <div class="stats3">
       <button class="stat stat-edit" data-act="edit-time" data-id="${w.id}" aria-label="Edit workout time"><b>${fmtDur(st.dur)}</b><span>duration ${icon('pencil', 11)}</span></button>
       <div class="stat"><b>${st.sets}</b><span>sets</span></div>
@@ -1440,13 +1497,15 @@ function viewWorkoutDetail(id, opts = {}) {
     </div>`;
 }
 
-/** When the last set of a workout was checked (null if no set has a time). */
 /** Ends a pause: the paused stretch is added to the time left out of the workout's length. */
 function resumeWorkout(w) {
   if (!w.pausedAt) return;
-  w.paused = (w.paused || 0) + Math.max(0, Date.now() - w.pausedAt);
+  const now = Math.max(Date.now(), w.pausedAt);
+  w.paused = (w.paused || 0) + now - w.pausedAt;
+  (w.breaks ||= []).push([w.pausedAt, now]);
   w.pausedAt = null;
 }
+/** When the last set of a workout was checked (null if no set has a time). */
 function lastSetAt(w) {
   let t = 0;
   for (const en of w.entries) for (const s of en.sets) if (s.done && s.doneAt > t) t = s.doneAt;
@@ -1495,7 +1554,7 @@ function runFormSeconds() {
 }
 function paceHTML() {
   if (!runForm) return '';
-  const mi = parseFloat(String(runForm.dist).replace(',', '.'));
+  const mi = toNum(runForm.dist);
   const sec = runFormSeconds();
   return mi > 0 && sec > 0 ? `Pace <b>${fmtPace(sec, mi)}</b> /mi` : 'Enter distance and time to see your pace';
 }
@@ -1505,6 +1564,7 @@ function viewRun() {
   const f = runForm;
   if (!f) return notFound();
   const editing = !!f.id;
+  if (!editing && !f.dateSet) f.date = isoDate(Date.now()); // a draft from days ago is still today's run, unless a date was picked
   const c = rcGet();
   const running = !!c.startAt, hasTime = runElapsed() > 0;
   return `${topBar(editing ? 'Edit run' : 'Log a run', `<button class="btn primary sm" data-act="save-run">Save</button>`)}
@@ -1666,6 +1726,12 @@ function viewGoal() {
   const g = goalDraft;
   if (!g) return notFound();
   const lifts = S.all('exercises').filter(e => e.type === 'weight').sort((a, b) => a.name.localeCompare(b.name));
+  if (g.kind === 'lift' && !lifts.some(e => e.id === g.exId)) {
+    // the picker must show the lift this goal is really for, even one that's no longer in the list
+    const own = g.id && g.exId && ex(g.exId);
+    if (own) lifts.unshift(own);
+    else g.exId = (lifts.find(e => e.id === 'ex_bench_press_barbell') || lifts[0] || {}).id || null;
+  }
   const label = { lift: 'Target weight (lb)', bodyweight: 'Target body weight (lb)', run_dist: 'Distance in one run (mi)', run_pace: 'Pace per mile (mm:ss)', weekly: 'Workouts per week (lifting + runs)' }[g.kind];
   const ph = { lift: '225', bodyweight: '180', run_dist: '5', run_pace: '8:00', weekly: '4' }[g.kind];
   return `${topBar(g.id ? 'Edit goal' : 'New goal', `<button class="btn primary sm" data-act="save-goal">Save</button>`)}
@@ -1695,7 +1761,7 @@ function viewHistory() {
     if (it.kind === 'w') {
       const w = it.w, st = wStats(w);
       h += `<button class="card hist" data-act="open" data-screen="workout" data-id="${w.id}">
-        <div class="hist-top"><b>${esc(w.name)}</b><span class="muted small">${dateLabel(w.startedAt)}</span></div>
+        <div class="hist-top"><b>${esc(wName(w))}</b><span class="muted small">${dateLabel(w.startedAt)}</span></div>
         <div class="muted small">${fmtDur(st.dur)} · ${st.sets} sets${st.vol ? ` · ${fmtNum(st.vol)} lb` : ''}${st.prs ? ` · <span class="gold">${st.prs} PR${st.prs > 1 ? 's' : ''}</span>` : ''}</div>
         <div class="faint small clamp">${esc(w.entries.map(en => exName(en.exId)).join(', '))}</div></button>`;
     } else {
@@ -1870,8 +1936,8 @@ function bwSummary(bws) {
   const latest = bws[bws.length - 1];
   const ref = [...bws].reverse().find(b => b.date <= Date.now() - 30 * DAY) || bws[0];
   const diff = latest.lb - ref.lb;
-  let h = `<div class="bw-now"><b>${fmtNum(latest.lb, 1)}</b> lb <span class="muted small">${dateLabel(latest.date).toLowerCase()}</span>
-    ${ref !== latest ? `<span class="delta ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtNum(Math.abs(diff), 1)} lb since ${dateLabel(ref.date)}</span>` : ''}</div>`;
+  let h = `<div class="bw-now"><b>${fmtNum(latest.lb, 1)}</b> lb <span class="muted small">${dayWord(startOfDay(latest.date))}</span>
+    ${ref !== latest ? `<span class="delta ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtNum(Math.abs(diff), 1)} lb since ${dayWord(startOfDay(ref.date))}</span>` : ''}</div>`;
   if (bws.length > 1) h += lineChart(bws.map(b => ({ x: b.date, y: b.lb })), { fmtY: v => fmtNum(v, 1), color: 'var(--gold)' });
   return h;
 }
@@ -1996,7 +2062,8 @@ const PACES = { lose: [0.5, 1, 1.5, 2], gain: [0.25, 0.5, 1] }; // lb per week
 const KCAL_PER_LB = 500; // per day, for 1 lb a week
 const PROTEIN_PER_LB = 0.8;
 
-let foodDay = null;    // start of the day being viewed (null = today)
+let foodDay = null;    // start of the day being viewed (null = today, also after midnight)
+const setFoodDay = t => { const d = startOfDay(t); foodDay = d >= startOfDay(Date.now()) ? null : d; };
 let foodDraft = null;  // targets form
 const foodDayT = () => foodDay ?? startOfDay(Date.now());
 const dayWord = d => (d === startOfDay(Date.now()) ? 'today' : dateLabel(d).replace(/^Yesterday$/, 'yesterday'));
@@ -2005,7 +2072,6 @@ const mealKcal = m => (+m.qty || 1) * (+m.kcal1 || 0);
 const mealProtein = m => (+m.qty || 1) * (+m.protein1 || 0);
 const mealsOn = t => { const d = startOfDay(t); return S.all('meals').filter(m => startOfDay(m.at) === d).sort((a, b) => b.at - a.at); };
 const fmtQty = q => fmtNum(q, 2);
-const toNum = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : NaN; };
 
 function calcTargets(p, lb) {
   if (!p || !(lb > 0) || !(+p.age > 0) || !(+p.heightIn > 0)) return null;
@@ -2026,20 +2092,21 @@ function foodTargets() {
 }
 /** A timestamp on the viewed day: now for today, else the same time of day on that day. */
 function foodStamp() {
-  const d = foodDayT(), now = Date.now();
-  return d === startOfDay(now) ? now : d + (now - startOfDay(now));
+  const d = foodDayT(), now = new Date();
+  return d === startOfDay(now) ? now.getTime() : new Date(d).setHours(now.getHours(), now.getMinutes(), now.getSeconds());
 }
 
 function macroBar(label, have, want, unit, kind = '') {
   const isProtein = !!kind; // protein and water: more is fine, so "Goal hit" instead of "over"
   const frac = want > 0 ? Math.min(1, have / want) : 0;
-  const left = want - have;
+  const dp = kind === 'water' ? 1 : 0, shown = v => Number(v.toFixed(dp)); // compare what's shown, so it never says "0 over"
+  const left = shown(shown(want) - shown(have));
   const over = left < 0;
   const note = !want ? '' : isProtein
-    ? (over || left === 0 ? 'Goal hit' : `${fmtNum(left)} ${unit} to go`)
+    ? (left <= 0 ? 'Goal hit' : `${fmtNum(left, dp)} ${unit} to go`)
     : (over ? `${fmtNum(-left)} over` : `${fmtNum(left)} left`);
   return `<div class="fb ${over && !isProtein ? 'over' : ''} ${kind}">
-    <div class="fb-top"><span>${label}</span><span><b>${fmtNum(have, kind === 'water' ? 1 : 0)}</b>${want ? ` / ${fmtNum(want)}` : ''} ${unit}</span></div>
+    <div class="fb-top"><span>${label}</span><span><b>${fmtNum(have, dp)}</b>${want ? ` / ${fmtNum(want)}` : ''} ${unit}</span></div>
     <div class="goal-bar"><i style="width:${(frac * 100).toFixed(1)}%"></i></div>
     ${note ? `<div class="muted small">${note}</div>` : ''}</div>`;
 }
@@ -2080,14 +2147,16 @@ function foodSections(day, list, kcal, protein, tg) {
     else { flush(); out += other[k](); }
   }
   flush();
-  return out || '<div class="empty" style="margin-top:8px">All sections are hidden.</div>';
+  return out || `<div class="empty" style="margin-top:8px">${hidden.length < FOOD_SECTIONS.length ? 'Your last 7 days show here once you log food or water.' : 'All sections are hidden.'}</div>`;
 }
+/** A food's name with its amount. A long name is shortened; the amount always shows. */
+const nameAmt = (name, amt) => `<span class="name-amt"><span class="clamp">${esc(name)}</span>${amt ? `<span class="amt muted">${esc(amt)}</span>` : ''}</span>`;
 function foodLogHTML(day, list, today) {
   return `<div class="section-head"><h2>${day === today ? 'Today' : 'Eaten'}${list.length ? ` · ${list.length}` : ''}</h2>
       <button class="btn ghost sm" data-act="open" data-screen="foods">My foods</button></div>
     ${list.length ? `<div class="card list">${list.map(m => `
       <button class="row-item food-row" data-act="food-entry" data-id="${m.id}">
-        <span style="min-width:0"><span class="clamp block">${esc(m.name)}${m.unit ? ` <span class="muted">· ${esc(fmtAmount(m.qty, m.unit))}</span>` : (+m.qty || 1) !== 1 ? ` <span class="muted">× ${fmtQty(m.qty)}</span>` : ''}</span>
+        <span style="min-width:0">${nameAmt(m.name, m.unit ? '· ' + fmtAmount(m.qty, m.unit) : (+m.qty || 1) !== 1 ? '× ' + fmtQty(m.qty) : '')}
           <small class="faint">${timeOfDay(m.at)}</small></span>
         <span class="meta"><b class="text">${fmtNum(mealKcal(m))}</b>&nbsp;kcal · ${fmtNum(mealProtein(m))} g</span></button>`).join('')}</div>`
       : `<div class="empty">Nothing logged ${day === today ? 'today' : 'this day'} yet. Tap <b>Add food</b>.</div>`}`;
@@ -2180,7 +2249,7 @@ function renderFoodList(q) {
   if (!qq) {
     const recent = recentFoods();
     if (recent.length) h += '<div class="pick-group">Recent · one tap adds</div>' + recent.map(r => r.food ? savedRow(r.food)
-      : `<button class="pick-item" data-act="food-recent" data-id="${r.meal.id}"><span class="clamp">${esc(r.meal.name)} <span class="muted">· ${esc(fmtAmount(r.meal.qty, r.meal.unit))}</span></span><small>${fmtNum(mealKcal(r.meal))} kcal · ${fmtNum(mealProtein(r.meal), 1)} g</small></button>`).join('');
+      : `<button class="pick-item" data-act="food-recent" data-id="${r.meal.id}">${nameAmt(r.meal.name, '· ' + fmtAmount(r.meal.qty, r.meal.unit))}<small>${fmtNum(mealKcal(r.meal))} kcal · ${fmtNum(mealProtein(r.meal), 1)} g</small></button>`).join('');
     const shown = new Set(recent.filter(r => r.food).map(r => r.food.id));
     const rest = saved.filter(f => !shown.has(f.id)).sort((a, b) => a.name.localeCompare(b.name));
     if (rest.length) h += '<div class="pick-group">My foods</div>' + rest.map(savedRow).join('');
@@ -2271,7 +2340,7 @@ function openAmountSheet({ dbId, mealId }) {
     <div class="sheet-body sheet-pad">
       <div class="ss-row" style="margin-bottom:12px">
         <button class="ss-btn" data-act="amt-step" data-d="-1">−</button>
-        <input class="input fe-qty" inputmode="decimal" data-bind="amt-qty" value="${fmtQty(start.qty)}" aria-label="Amount">
+        <input class="input fe-qty" inputmode="decimal" data-bind="amt-qty" value="${boxNum(start.qty)}" aria-label="Amount">
         <button class="ss-btn" data-act="amt-step" data-d="1">+</button>
       </div>
       <div class="chips unit-chips">${f.unitOrder.map(u => `<button class="chip ${u === start.unit ? 'on' : ''}" data-act="amt-unit" data-u="${esc(u)}">${esc(u)}</button>`).join('')}</div>
@@ -2293,7 +2362,8 @@ function updateAmountTotal() {
 }
 
 // --- barcode scanning: camera → barcode → Open Food Facts → amount panel (saved to My foods) ---
-let scan = null; // { stream, timer, last, lastAt, busy }
+let scan = null;   // { stream, timer, last, lastAt }
+let lookup = null; // the barcode being looked up; closing the panel or a newer lookup drops it
 function openScanSheet() {
   openSheet(`<div class="sheet-head"><div class="bar-title" style="flex:1">Scan a barcode</div>
       <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
@@ -2305,6 +2375,7 @@ function openScanSheet() {
         <button class="btn primary" data-act="scan-lookup">Look up</button>
       </div>
     </div>`, { kind: 'scan', onClose: stopScan }, 'top');
+  lookup = null;
   startScan();
 }
 const scanStatus = html => { const el = document.getElementById('scan-status'); if (el) el.innerHTML = html; };
@@ -2313,7 +2384,7 @@ async function startScan() {
   const video = document.getElementById('scan-video');
   if (!video) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanStatus('The camera isn’t available here. Type the barcode number instead.'); return; }
-  const me = scan = { stream: null, timer: 0, last: '', lastAt: 0, busy: false };
+  const me = scan = { stream: null, timer: 0, last: '', lastAt: 0 };
   try {
     me.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   } catch {
@@ -2341,6 +2412,7 @@ async function startScan() {
       } catch {}
     }
     if (scan !== me) return;
+    if (code && !isBarcode(code)) code = null; // some other kind of code: keep looking
     // our own reader must see the same number twice in a row; the built-in one is trusted at once
     if (code && (det || (code === me.last && Date.now() - me.lastAt < 2000))) { stopScan(); lookupBarcode(code); return; }
     if (code) { me.last = code; me.lastAt = Date.now(); }
@@ -2359,11 +2431,15 @@ function cleanBarcode(v) {
   const d = String(v || '').replace(/\D/g, '');
   return d.length === 12 ? '0' + d : d;
 }
+const isBarcode = v => /^\d{8}$|^\d{13}$/.test(cleanBarcode(v));
 async function lookupBarcode(raw) {
   const code = cleanBarcode(raw);
-  if (!/^\d{8}$|^\d{13}$/.test(code)) { toast('That doesn’t look like a barcode number'); return; }
+  if (lookup && lookup.code === code) return; // tapped twice
+  const me = lookup = { code };
+  const gone = () => lookup !== me || !sheetState || sheetState.kind !== 'scan'; // cancelled meanwhile
+  const inp = document.getElementById('scan-code'); if (inp) inp.value = code; // so Look up can try it again
   const mine = S.all('foods').find(f => f.barcode === code && unitFood(f.id));
-  if (mine) { openAmountSheet({ dbId: mine.id }); return; }
+  if (mine) { lookup = null; openAmountSheet({ dbId: mine.id }); return; }
   scanStatus(`Looking up ${code}…`);
   let p = null;
   try {
@@ -2371,17 +2447,20 @@ async function lookupBarcode(raw) {
     const fields = 'product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,product_quantity,quantity';
     const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${fields}`, { signal: ctl.signal });
     clearTimeout(t);
-    const j = res.ok ? await res.json() : null;
+    if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status); // trouble on their side, not an unknown food
+    const j = await res.json().catch(() => null);
     p = j && j.status === 1 ? j.product : null;
   } catch {
-    if (sheetState && sheetState.kind === 'scan') scanStatus('Couldn’t reach the food database. Check your connection and try again.');
-    else toast('Couldn’t reach the food database');
+    if (gone()) return;
+    lookup = null;
+    scanStatus('Couldn’t reach the food database. Check your connection, then <button class="link-btn" data-act="scan-lookup">try again</button> or <button class="link-btn" data-act="scan-open">scan again</button>.');
     return;
   }
+  if (gone()) return;
+  lookup = null;
   const food = p && foodFromOFF(p, code);
   if (!food) {
     const msg = `${p ? 'Found it, but it has no calorie info' : `Barcode ${code} isn’t in the food database yet`}. <button class="link-btn" data-act="food-form" data-mode="new" data-name="${esc(p ? offName(p) : '')}">Enter it yourself</button> or <button class="link-btn" data-act="scan-open">scan again</button>.`;
-    if (!sheetState || sheetState.kind !== 'scan') openScanSheet();
     scanStatus(msg);
     return;
   }
@@ -2457,14 +2536,17 @@ function submitFoodForm() {
   const k = Math.round(kcal), p = Math.round(protein * 10) / 10;
   if ((d.save || st.mode === 'edit') && !name) { toast('Give it a name to save it'); return; }
   let foodId = null;
+  const withNumbers = f => {
+    const u0 = f.per100 && f.units ? f.unitOrder[0] : null; // scanned: the numbers are per first unit (per 100 g for g/ml)
+    const g0 = u0 ? f.units[u0] * (u0 === 'g' || u0 === 'ml' ? 100 : 1) : 0;
+    return { ...f, name, kcal: k, protein: p, ...(g0 ? { per100: { kcal: Math.round(k * 1000 / g0) / 10, protein: Math.round(p * 1000 / g0) / 10 } } : {}) };
+  };
   if (st.mode === 'edit') {
     const f = S.get('foods', st.id);
-    const u0 = f && f.per100 && f.units ? f.unitOrder[0] : null; // scanned: the numbers are per first unit (per 100 g for g/ml)
-    const g0 = u0 ? f.units[u0] * (u0 === 'g' || u0 === 'ml' ? 100 : 1) : 0;
-    if (f) S.put('foods', { ...f, name, kcal: k, protein: p, ...(g0 ? { per100: { kcal: Math.round(k * 1000 / g0) / 10, protein: Math.round(p * 1000 / g0) / 10 } } : {}) });
+    if (f) S.put('foods', withNumbers(f));
   } else if (d.save) {
     const dup = S.all('foods').find(f => f.name.toLowerCase() === name.toLowerCase());
-    foodId = S.put('foods', { ...(dup || {}), name, kcal: k, protein: p }).id;
+    foodId = S.put('foods', withNumbers(dup || {})).id;
   }
   const adds = st.mode === 'quick' || st.mode === 'new';
   if (adds) addMeal(name || 'Quick add', k, p, foodId);
@@ -2479,19 +2561,20 @@ function openMealSheet(id) {
   if (!m) return;
   const d = new Date(m.at);
   const draft = { qty: String(+m.qty || 1), kcal1: String(m.kcal1 ?? ''), protein1: String(m.protein1 ?? ''), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
-  const per = m.foodId || (+m.qty || 1) !== 1;
+  const unit = m.unit || ''; // an everyday or scanned food that's no longer in the lists: numbers are per unit
+  const per = unit || m.foodId || (+m.qty || 1) !== 1, each = unit ? ` per ${esc(unit)}` : per ? ' each' : '';
   openSheet(`<div class="sheet-head"><div class="bar-title clamp" style="flex:1">${esc(m.name)}</div>
       <button class="btn ghost sm" data-act="close-sheet">Cancel</button></div>
     <div class="sheet-body sheet-pad">
-      ${per ? `<div class="ss-label">Servings</div>
+      ${per ? `<div class="ss-label">${unit ? `Amount (${esc(unit)})` : 'Servings'}</div>
       <div class="ss-row" style="margin-bottom:14px">
-        <button class="ss-btn" data-act="fe-step" data-d="-0.5">−½</button>
-        <input class="input fe-qty" inputmode="decimal" data-bind="fe-qty" value="${esc(draft.qty)}" aria-label="Servings">
-        <button class="ss-btn" data-act="fe-step" data-d="0.5">+½</button>
+        <button class="ss-btn" data-act="fe-step" data-d="-1">−${unit ? '' : '½'}</button>
+        <input class="input fe-qty" inputmode="decimal" data-bind="fe-qty" value="${esc(draft.qty)}" aria-label="${unit ? 'Amount' : 'Servings'}">
+        <button class="ss-btn" data-act="fe-step" data-d="1">+${unit ? '' : '½'}</button>
       </div>` : ''}
       <div class="field-row">
-        <label class="field"><span>Calories${per ? ' each' : ''}</span><input class="input" inputmode="numeric" data-bind="fe-kcal1" value="${esc(draft.kcal1)}"></label>
-        <label class="field"><span>Protein (g)${per ? ' each' : ''}</span><input class="input" inputmode="decimal" data-bind="fe-protein1" value="${esc(draft.protein1)}"></label>
+        <label class="field"><span>Calories${each}</span><input class="input" inputmode="${unit ? 'decimal' : 'numeric'}" data-bind="fe-kcal1" value="${esc(draft.kcal1)}"></label>
+        <label class="field"><span>Protein (g)${each}</span><input class="input" inputmode="decimal" data-bind="fe-protein1" value="${esc(draft.protein1)}"></label>
       </div>
       <label class="field"><span>Time</span><input class="input" type="time" data-bind="fe-time" value="${draft.time}"></label>
       <p class="muted small" id="fe-total" style="margin:0 2px 4px"></p>
@@ -2499,7 +2582,7 @@ function openMealSheet(id) {
         <button class="btn primary big block" data-act="fe-save">Save</button>
         <button class="btn ghost danger-text block" data-act="fe-delete">Delete</button>
       </div>
-    </div>`, { kind: 'meal', id, draft }, 'top');
+    </div>`, { kind: 'meal', id, unit, draft }, 'top');
   updateMealTotal();
 }
 function updateMealTotal() {
@@ -2566,6 +2649,7 @@ function logBodyWeight(lb) {
   const today = startOfDay(Date.now());
   const existing = S.all('bodyweights').find(b => startOfDay(b.date) === today);
   S.put('bodyweights', existing ? { ...existing, lb } : { date: Date.now(), lb });
+  return !!existing;
 }
 
 // ---------- views: settings ----------
@@ -2620,6 +2704,7 @@ function pushRowsHTML() {
 
 // ---------- sync UI ----------
 let signInError = '';
+let signInEmail = ''; // what's typed, kept when the card redraws
 let signingIn = false;
 function agoText(t) {
   const s = Math.round((Date.now() - t) / 1000);
@@ -2640,7 +2725,7 @@ function syncCardHTML() {
     return `<div class="sync-title">${icon('cloud', 20)} Sign in to sync</div>
       <p class="muted small" style="margin:4px 0 12px">Use the account you created in Supabase. Anything already on this device is kept and uploaded.</p>
       <form id="signin" class="stack" style="margin:0">
-        <input class="input" type="email" name="email" autocomplete="username" placeholder="Email" required>
+        <input class="input" type="email" name="email" autocomplete="username" placeholder="Email" value="${esc(signInEmail)}" required>
         <input class="input" type="password" name="password" autocomplete="current-password" placeholder="Password" required>
         <button class="btn primary block" type="submit" ${signingIn ? 'disabled' : ''}>${signingIn ? 'Signing in…' : 'Sign in'}</button>
       </form>
@@ -2659,7 +2744,10 @@ function syncCardHTML() {
 }
 function updateSyncCard() {
   const el = document.getElementById('sync-card');
-  if (el && !el.contains(document.activeElement)) el.innerHTML = syncCardHTML();
+  if (!el || el.contains(document.activeElement)) return;
+  const pw = el.querySelector('#signin [name=password]');
+  if (pw && pw.value && !Sync.user()) return; // half-filled sign-in form: leave it alone
+  el.innerHTML = syncCardHTML();
 }
 
 // ---------- app updates ----------
@@ -2706,20 +2794,43 @@ function waitForNewWorker(reg, ms) {
   });
 }
 
+/** Every app file, fresh from the server. Throws if even one is missing, so an update is all or nothing. */
+async function downloadApp(version) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
+  try {
+    const files = await Promise.all(APP_FILES.map(async u => {
+      const res = await fetch(u, { cache: 'reload', signal: ctl.signal });
+      if (!res.ok || res.headers.get('x-offline-copy')) throw new Error('missing ' + u); // sw.js marks files it had to take from the old copy
+      return [u, new Response(await res.blob(), { status: 200, headers: { 'Content-Type': res.headers.get('Content-Type') || '' } })];
+    }));
+    const code = await files.find(([u]) => u === 'js/app.js')[1].clone().text();
+    if (version && !code.includes(`VERSION = '${version}'`)) throw Object.assign(new Error('not published everywhere yet'), { early: true });
+    return files;
+  } finally { clearTimeout(t); }
+}
 async function applyUpdate() {
   if (updating) return;
   if (navigator.onLine === false) { toast('Connect to the internet to update'); return; }
   updating = true;
   safeRender();
   try {
-    // 1) throw away the old offline copy
-    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
-    // 2) download every file fresh from the server (bypassing all caches)
-    await Promise.all(APP_FILES.map(u => fetch(u, { cache: 'reload' }).catch(() => null)));
+    // 1) download everything first; the app you have stays as it is until all of it has arrived
+    const files = await downloadApp(updateInfo && updateInfo.version);
+    // 2) swap it into the offline copy
+    if (window.caches) for (const k of (await caches.keys()).filter(k => k.startsWith('gym-log-'))) { // other apps on this site keep theirs
+      const c = await caches.open(k);
+      for (const [u, res] of files) await c.put(u, res.clone());
+    }
     // 3) install the newest offline layer and let it take over
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
     if (reg) { await reg.update().catch(() => {}); await waitForNewWorker(reg, 8000); }
-  } catch (err) { console.warn('update', err); }
+  } catch (err) {
+    console.warn('update', err);
+    updating = false;
+    toast(err.early ? 'The update is still being published. Try again in a few minutes.' : 'Couldn’t download the update. Check your connection and try again.');
+    safeRender();
+    return;
+  }
   location.reload();
 }
 
@@ -2760,7 +2871,7 @@ const SCREENS = {
   settings: viewSettings,
 };
 /** Settings is a screen opened from the Workout page's gear. */
-function openSettings() { go('workout'); open('settings'); }
+function openSettings() { if (nav.screen === 'settings') { render(true); return; } go('workout'); open('settings'); }
 const ON_OPEN = {
   'food-targets': () => {
     const p = S.settings().food || {};
@@ -2807,9 +2918,9 @@ const ACTIONS = {
   'confirm-yes': () => { const s = sheetState; sheetState = null; closeSheet(); if (s && s.res) s.res(true); },
 
   // food
-  'food-day': el => { foodDay = Math.min(startOfDay(Date.now()), startOfDay(shiftDays(foodDayT(), Number(el.dataset.d)))); render(); },
+  'food-day': el => { setFoodDay(shiftDays(foodDayT(), Number(el.dataset.d))); render(); },
   'food-today': () => { foodDay = null; render(); },
-  'food-goto': el => { foodDay = startOfDay(Number(el.dataset.t)); render(true); },
+  'food-goto': el => { setFoodDay(Number(el.dataset.t)); render(true); },
   'food-add': () => openFoodAdd(),
   'section-order': el => openSectionOrder(el.dataset.set),
   'po-reset': () => { const c = SECTION_SETS[sheetState.set]; S.setSettings({ [c.order]: null, [c.hidden]: null }); renderSectionOrder(); },
@@ -2857,6 +2968,7 @@ const ACTIONS = {
   'scan-lookup': () => {
     const v = document.getElementById('scan-code')?.value || '';
     if (!cleanBarcode(v)) { toast('Type the numbers under the barcode'); return; }
+    if (!isBarcode(v)) { toast('That doesn’t look like a barcode number'); return; } // the camera keeps looking
     stopScan();
     lookupBarcode(v);
   },
@@ -2870,10 +2982,8 @@ const ACTIONS = {
   'amt-step': el => {
     const st = sheetState;
     if (!st || st.kind !== 'amount') return;
-    const step = unitStep(st.unit);
-    const q = Math.max(step, Math.round(((+st.qty || 0) + Number(el.dataset.d) * step) / step) * step);
-    st.qty = Math.round(q * 100) / 100;
-    const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = fmtQty(st.qty);
+    st.qty = stepAmount(+st.qty || 0, unitStep(st.unit), Number(el.dataset.d));
+    const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = boxNum(st.qty);
     updateAmountTotal();
   },
   'amt-unit': el => {
@@ -2882,7 +2992,6 @@ const ACTIONS = {
     const u = el.dataset.u;
     st.unit = u; // the number stays as typed (owner's wish); only the unit changes
     for (const b of sheetEl.querySelectorAll('.unit-chips .chip')) b.classList.toggle('on', b.dataset.u === u);
-    const inp = sheetEl.querySelector('[data-bind="amt-qty"]'); if (inp) inp.value = fmtQty(st.qty);
     updateAmountTotal();
   },
   'amt-save': () => {
@@ -2907,9 +3016,8 @@ const ACTIONS = {
   'fe-step': el => {
     const st = sheetState;
     if (!st || st.kind !== 'meal') return;
-    const q = Math.max(0.5, Math.round(((toNum(st.draft.qty) || 0) + Number(el.dataset.d)) * 2) / 2);
-    st.draft.qty = String(q);
-    const inp = sheetEl.querySelector('.fe-qty'); if (inp) inp.value = fmtQty(q);
+    st.draft.qty = boxNum(stepAmount(toNum(st.draft.qty) || 0, st.unit ? unitStep(st.unit) : 0.5, Number(el.dataset.d)));
+    const inp = sheetEl.querySelector('.fe-qty'); if (inp) inp.value = st.draft.qty;
     updateMealTotal();
   },
   'fe-save': () => {
@@ -2918,12 +3026,14 @@ const ACTIONS = {
     const m = S.get('meals', st.id);
     if (!m) return;
     const d = st.draft, qty = toNum(d.qty), k = toNum(d.kcal1), p = toNum(d.protein1) || 0;
-    if (!(qty > 0)) { toast('Enter how many servings'); return; }
+    if (!(qty > 0)) { toast(st.unit ? 'Enter an amount' : 'Enter how many servings'); return; }
     if (!(k >= 0) || p < 0) { toast('Check the calories and protein'); return; }
     const [hh, mm] = String(d.time || '').split(':').map(Number);
     const at = new Date(m.at);
     if (hh >= 0 && mm >= 0) at.setHours(hh, mm, 0, 0);
-    S.put('meals', { ...m, qty, kcal1: Math.round(k), protein1: Math.round(p * 10) / 10, at: at.getTime() });
+    // one gram has 3.6 kcal, not 4: numbers per unit keep their decimals
+    const to = (v, dp) => Number(v.toFixed(m.unit ? 4 : dp));
+    S.put('meals', { ...m, qty, kcal1: to(k, 0), protein1: to(p, 1), at: at.getTime() });
     sheetState = null; closeSheet(); render();
   },
   'fe-delete': () => {
@@ -2940,6 +3050,7 @@ const ACTIONS = {
     render();
   },
   'save-food-targets': () => {
+    if (!foodDraft) return;
     const f = foodDraft, p = draftProfile(), lb = toNum(f.weight);
     if (!(p.age >= 13 && p.age <= 100)) { toast('Enter your age'); return; }
     if (!(p.heightIn >= 36 && p.heightIn <= 96)) { toast('Enter your height in feet and inches'); return; }
@@ -2947,10 +3058,13 @@ const ACTIONS = {
     const kcal = toNum(f.kcal), protein = toNum(f.protein);
     if (String(f.kcal).trim() && !(kcal >= 800 && kcal <= 10000)) { toast('Calories should be between 800 and 10,000'); return; }
     if (String(f.protein).trim() && !(protein > 0 && protein < 600)) { toast('Check your protein number'); return; }
-    S.setSettings({ food: { ...p, weight: lb, kcal: kcal > 0 ? Math.round(kcal) : null, protein: protein > 0 ? Math.round(protein) : null } });
-    if (latestBw() !== lb) logBodyWeight(lb);
+    // on top of what's saved, so the water goal stays
+    S.setSettings({ food: { ...(S.settings().food || {}), ...p, weight: lb, kcal: kcal > 0 ? Math.round(kcal) : null, protein: protein > 0 ? Math.round(protein) : null } });
+    const weighed = latestBw() !== lb;
+    if (weighed) logBodyWeight(lb);
     back();
     toast('Targets saved');
+    if (weighed) checkGoals();
   },
 
 
@@ -3069,8 +3183,9 @@ const ACTIONS = {
   'remove-set': el => {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en || en.sets.length < 2) return;
-    const gone = en.sets.pop(); if (gone.done) recomputePRs(w, en.exId);
-    S.put('workouts', w); if (gone.done) checkGoals(); render();
+    const last = en.sets[en.sets.length - 1];
+    if (last.done) { deleteSet(en.id, last.id); return; } // a logged set can be brought back with Undo
+    en.sets.pop(); S.put('workouts', w); render();
   },
   'swipe-del': el => deleteSet(el.closest('[data-entry]').dataset.entry, el.closest('.swipe').dataset.set),
   'remove-entry': async el => {
@@ -3092,7 +3207,7 @@ const ACTIONS = {
     const d = Number(el.dataset.d);
     rest.endAt += d * 1000; rest.total = Math.max(1, rest.total + d);
     S.setMeta('rest', rest);
-    if (rest.endAt <= Date.now()) clearRest();
+    if (rest.endAt <= Date.now()) { Push.cancel(); clearRest(); } // the server still has the old end time
     else { renderRest(); Push.scheduleAt(rest.endAt, restAlertText(rest.label)); }
   },
   'rest-skip': () => clearRest(),
@@ -3127,6 +3242,7 @@ const ACTIONS = {
       `<div class="ss-label" style="margin-top:14px">What kind of day?</div>${dayChips(finishDay, 'pick-day')}`))) return;
     w.entries = normalizeSS(kept);
     if (finishDay) w.name = finishDay;
+    else if (!w.name.trim()) w.name = defaultWorkoutName(w.startedAt);
     // Forgot to tap Finish? If the last set was long ago, offer to end the workout there.
     // Finishing while paused ends the workout when it was paused.
     const stop = w.pausedAt || Date.now(), last = lastSetAt(w), idle = last ? stop - last : 0;
@@ -3161,7 +3277,7 @@ const ACTIONS = {
   'save-as-routine': el => {
     const w = S.get('workouts', el.dataset.id);
     if (!w) return;
-    S.put('routines', { name: w.name, items: normalizeSS(w.entries.map(en => ({ exId: en.exId, sets: Math.max(1, workSets(en.sets).length), ss: en.ss || null }))) });
+    S.put('routines', { name: wName(w), items: normalizeSS(w.entries.map(en => ({ exId: en.exId, sets: Math.max(1, workSets(en.sets).length), ss: en.ss || null }))) });
     toast('Saved to your routines');
   },
   'edit-time': el => openTimeSheet(el.dataset.id),
@@ -3176,8 +3292,9 @@ const ACTIONS = {
     const len = h * 60 + m;
     if (!start || isNaN(start)) return toast('Pick a start time');
     if (!len) return toast('Enter how long the workout took');
+    if (start > Date.now()) return toast('That start time is in the future');
     const w = S.get('workouts', el.dataset.id);
-    setWorkoutTime(el.dataset.id, start, start + len * 60000 + (w && w.paused || 0)); // typed length excludes pauses
+    if (w) setWorkoutTime(w.id, start, endForLen({ ...w, startedAt: start }, len * 60000)); // typed length excludes pauses
   },
   'delete-workout': async el => {
     if (!(await confirmBox('Delete this workout?', 'This can’t be undone.', 'Delete', true))) return;
@@ -3201,6 +3318,7 @@ const ACTIONS = {
   'r-remove': el => { routineDraft.items.splice(+el.closest('[data-i]').dataset.i, 1); normalizeSS(routineDraft.items); render(); },
   'save-routine': () => {
     const r = routineDraft;
+    if (!r) return;
     r.name = r.name.trim();
     if (!r.name) { toast('Give the routine a name'); return; }
     if (!r.items.length) { toast('Add at least one exercise'); return; }
@@ -3238,14 +3356,16 @@ const ACTIONS = {
   },
   'save-run': () => {
     const f = runForm;
-    const dist = parseFloat(String(f.dist).replace(',', '.'));
+    if (!f) return;
+    const dist = toNum(f.dist);
     const sec = runFormSeconds();
     if (!(dist > 0)) { toast('Enter the distance'); return; }
     if (!(sec > 0)) { toast('Enter the time, or use the stopwatch'); return; }
     const existing = f.id ? S.get('runs', f.id) : null;
-    let date = fromIso(f.date) || Date.now();
+    let date = fromIso(f.date) || (existing ? existing.date : Date.now());
     if (existing && isoDate(existing.date) === f.date) date = existing.date;
-    else if (!existing && f.date === isoDate(Date.now())) date = Date.now();
+    else if (f.date === isoDate(Date.now())) date = Date.now();
+    if (date > Date.now()) { toast('That date is in the future'); return; }
     S.put('runs', { ...(existing || {}), distance: dist, duration: sec, date, notes: f.notes.trim() });
     if (!existing) { newRunDraft = null; S.setMeta('runClock', null); }
     runForm = null;
@@ -3254,7 +3374,7 @@ const ACTIONS = {
     back();
   },
   'delete-run': async () => {
-    if (!(await confirmBox('Delete this run?', 'This can’t be undone.', 'Delete', true))) return;
+    if (!(await confirmBox('Delete this run?', 'This can’t be undone.', 'Delete', true)) || !runForm) return;
     S.remove('runs', runForm.id);
     runForm = null;
     checkGoals();
@@ -3266,11 +3386,12 @@ const ACTIONS = {
   'ex-metric': el => { nav.opts = { ...nav.opts, metric: el.dataset.m }; render(); },
   'save-exercise': () => {
     const e = exDraft;
+    if (!e) return;
     e.name = e.name.trim();
     if (!e.name) { toast('Give the exercise a name'); return; }
     if (S.all('exercises').some(x => x.id !== e.id && x.name.toLowerCase() === e.name.toLowerCase())) { toast('An exercise with that name already exists'); return; }
     if (e.type !== 'time') {
-      e.repMin = Math.round(+e.repMin); e.repMax = Math.round(+e.repMax); e.inc = +e.inc;
+      e.repMin = Math.round(toNum(e.repMin)); e.repMax = Math.round(toNum(e.repMax)); e.inc = toNum(e.inc);
       const cardio = e.type === 'cardio';
       if (!(e.repMin >= 1 && e.repMax >= e.repMin)) { toast(cardio ? 'Max minutes must be at least min minutes' : 'Max reps must be at least min reps'); return; }
       if (!(e.inc > 0)) { toast(cardio ? 'Enter how many levels to add' : 'Enter how much weight to add'); return; }
@@ -3286,19 +3407,28 @@ const ACTIONS = {
     const prev = stack[stack.length - 1];
     S.remove('exercises', exDraft.id);
     exDraft = null;
-    if (prev && prev.screen === 'exercise' && stack.length >= 2) history.go(-2); else back();
+    back(prev && prev.screen === 'exercise' ? 2 : 1); // its own page is gone too
   },
 
   // goals
   'save-goal': () => {
     const g = goalDraft;
-    const target = g.kind === 'run_pace' ? parseClock(g.targetText, 'min') : parseFloat(String(g.targetText).replace(',', '.'));
-    if (!(target > 0)) { toast('Enter a target'); return; }
+    if (!g) return;
+    const typed = g.kind === 'run_pace' ? parseClock(g.targetText, 'min') : toNum(g.targetText);
+    if (!(typed > 0)) { toast('Enter a target'); return; }
+    if (g.kind === 'lift' && !g.exId) { toast('Add a weight exercise first'); return; }
+    const target = g.kind === 'weekly' ? Math.max(1, Math.round(typed)) : typed;
     const existing = g.id ? S.get('goals', g.id) : null;
     const reps = g.kind === 'lift' ? Math.max(1, Math.min(100, parseInt(g.repsText, 10) || 1)) : 1;
-    const rec = { ...(existing || { createdAt: Date.now() }), kind: g.kind, exId: g.kind === 'lift' ? g.exId : null, target: g.kind === 'weekly' ? Math.round(target) : target, reps: reps > 1 ? reps : null };
-    if (!existing || existing.kind !== rec.kind || existing.exId !== rec.exId || (existing.reps || 1) !== reps) rec.start = goalCurrent(rec);
-    if (!existing || existing.target !== rec.target || (existing.reps || 1) !== reps) rec.achievedAt = null;
+    const rec = { ...(existing || { createdAt: Date.now() }), kind: g.kind, exId: g.kind === 'lift' ? g.exId : null, target, reps: reps > 1 ? reps : null };
+    const moved = !existing || existing.kind !== rec.kind || (existing.exId || null) !== rec.exId || (existing.reps || 1) !== reps;
+    const changed = moved || existing.target !== rec.target;
+    // a reached weight goal with a new target starts from today's weight, so going the other way works
+    if (moved || (changed && existing.achievedAt && rec.kind === 'bodyweight')) rec.start = goalCurrent(rec);
+    if (changed) {
+      rec.achievedAt = null;
+      if (rec.id) { const seen = { ...(S.getMeta('goalsSeen') || {}) }; delete seen[rec.id]; S.setMeta('goalsSeen', seen); goalParty.delete(rec.id); } // celebrate again
+    }
     S.put('goals', rec);
     goalDraft = null;
     toast('Goal saved');
@@ -3319,7 +3449,7 @@ const ACTIONS = {
     render();
   },
   'delete-goal': async () => {
-    if (!(await confirmBox('Delete this goal?', '', 'Delete', true))) return;
+    if (!(await confirmBox('Delete this goal?', '', 'Delete', true)) || !goalDraft) return;
     S.remove('goals', goalDraft.id);
     goalDraft = null;
     back();
@@ -3328,13 +3458,11 @@ const ACTIONS = {
   // progress
   'run-metric': el => { runMetric = el.dataset.m; render(); },
   'log-bw': () => {
-    const lb = parseFloat(String(bwInput).replace(',', '.'));
+    const lb = Math.round(toNum(bwInput) * 100) / 100;
     if (!(lb > 0 && lb < 1500)) { toast('Enter your weight in lb'); return; }
-    const today = startOfDay(Date.now());
-    const existing = S.all('bodyweights').find(b => startOfDay(b.date) === today);
-    S.put('bodyweights', existing ? { ...existing, lb } : { date: Date.now(), lb });
+    const updated = logBodyWeight(lb);
     bwInput = '';
-    toast(existing ? 'Updated today’s weight' : 'Weight logged');
+    toast(updated ? 'Updated today’s weight' : 'Weight logged');
     checkGoals();
     render();
   },
@@ -3371,7 +3499,7 @@ const ACTIONS = {
     a.href = URL.createObjectURL(blob);
     a.download = `gym-log-backup-${isoDate(Date.now())}.json`;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    setTimeout(() => URL.revokeObjectURL(a.href), 120000); // iPhone reads the file only once you've picked where to save it
   },
 };
 
@@ -3386,7 +3514,7 @@ function addPicked(exId) {
     render();
     requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }));
   } else if (target === 'routine' && routineDraft) {
-    routineDraft.items.push({ exId, sets: 3 });
+    routineDraft.items.push({ exId, sets: exType(exId) === 'cardio' ? 1 : 3 });
     render();
   }
 }
@@ -3397,7 +3525,7 @@ const BINDS = {
   'r-name': el => { if (routineDraft) routineDraft.name = el.value; },
   'run-dist': el => { runForm.dist = el.value; updatePace(); },
   'run-time': el => { runForm.time = el.value; updatePace(); },
-  'run-date': el => { runForm.date = el.value; },
+  'run-date': el => { runForm.date = el.value; runForm.dateSet = !!el.value; },
   'run-notes': el => { runForm.notes = el.value; },
   'x-name': el => { exDraft.name = el.value; },
   'water-goal': el => {
@@ -3492,11 +3620,13 @@ function deleteSet(entryId, setId) {
   if (s.done) checkGoals();
   render();
   toastUndo('Set deleted', () => {
-    const w2 = activeWorkout(), en2 = w2 && w2.entries.find(x => x.id === entryId);
+    const w2 = activeWorkout(), en2 = w2 && w2.id === w.id && w2.entries.find(x => x.id === entryId);
     if (!en2) return;
     en2.sets.splice(Math.min(j, en2.sets.length), 0, s);
     if (s.done) recomputePRs(w2, en2.exId);
-    S.put('workouts', w2); render();
+    S.put('workouts', w2);
+    if (s.done) checkGoals(); // it may have been the set that reached a goal
+    render();
   });
 }
 
@@ -3661,6 +3791,7 @@ document.addEventListener('input', e => {
   if (el.id === 'pick-q') return renderPickList(el.value);
   if (el.id === 'food-q') return renderFoodList(el.value);
   if (el.classList.contains('ss-val')) return onSetSheetInput(el);
+  if (el.name === 'email' && el.closest('#signin')) { signInEmail = el.value; return; }
   const b = el.dataset && el.dataset.bind;
   if (b && BINDS[b]) BINDS[b](el);
 });
@@ -3669,7 +3800,7 @@ document.addEventListener('change', async e => {
   if (el.dataset.bind !== 'import' || !el.files || !el.files[0]) return;
   try {
     const n = S.importAll(JSON.parse(await el.files[0].text()));
-    toast(`Imported ${n} record${n === 1 ? '' : 's'}`);
+    toast(n ? `Imported ${fmtNum(n)} record${n === 1 ? '' : 's'}` : 'Nothing to import. This device is already up to date.');
     render();
   } catch (err) { toast(err instanceof SyntaxError ? 'That file is not a Gym Log backup.' : (err.message || 'Import failed')); }
   el.value = '';
@@ -3687,9 +3818,11 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'signin') return;
   e.preventDefault();
   const fd = new FormData(e.target);
+  signInEmail = String(fd.get('email')).trim();
   signingIn = true; signInError = ''; updateSyncCardForce();
   try {
-    await Sync.signIn(String(fd.get('email')).trim(), String(fd.get('password')));
+    await Sync.signIn(signInEmail, String(fd.get('password')));
+    signInEmail = '';
     toast('Signed in. Syncing…');
   } catch (err) {
     signInError = err instanceof TypeError ? 'Can’t reach the server. Check your connection.' : (err.message || 'Sign-in failed');
@@ -3740,7 +3873,9 @@ const TOUR_STEPS = [
 function startTutorial() {
   if (Tour.running()) return;
   if (!sheetEl.hidden) closeSheet();
-  S.enterDemo(buildDemo().db);
+  const { accent, bg } = S.settings(), { db } = buildDemo();
+  Object.assign(db.settings.main, { accent, bg }); // Look shows your own colors
+  S.enterDemo(db);
   S.setMeta('tipLogFlow', true);   // the tour explains it instead
   rest = null; restMode = null; renderRest();
   Tour.startTour(TOUR_STEPS, {
@@ -3750,6 +3885,7 @@ function startTutorial() {
       S.exitDemo();
       rest = S.getMeta('rest') || null; restMode = null; renderRest();
       openSettings();
+      Sync.syncNow(); // it stood down during the tour
       toast('Tour finished. Your own data is back.');
     },
   });

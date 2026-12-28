@@ -92,7 +92,12 @@ export function setSettings(patch) { put('settings', { ...settings(), ...patch, 
 
 // ---- device-only state (never synced) ----
 export const getMeta = k => meta[k];
-export function setMeta(k, v) { meta[k] = v; saveMeta(); }
+export function setMeta(k, v) {
+  meta[k] = v; saveMeta();
+  if (demo && k === 'auth') { // a sign-in renewed just as the tour started belongs to the real data
+    try { const m = JSON.parse(localStorage.getItem(META_KEY)) || {}; m.auth = v; localStorage.setItem(META_KEY, JSON.stringify(m)); } catch {}
+  }
+}
 
 // ---- sync hooks (used by the cloud sync layer) ----
 export function pending() {
@@ -126,12 +131,27 @@ export function onChange(fn) { listeners.add(fn); return () => listeners.delete(
 export function exportAll() {
   return { app: 'gym-log', version: 1, exportedAt: Date.now(), data: db };
 }
+const isNum = v => typeof v === 'number' && isFinite(v), isText = v => typeof v === 'string';
+/** The fields each kind of record can't do without. One damaged record must not break a whole screen. */
+const SOUND = {
+  exercises: r => isText(r.name),
+  routines: r => isText(r.name) && Array.isArray(r.items) && r.items.every(i => i && i.exId),
+  workouts: r => isNum(r.startedAt) && Array.isArray(r.entries) && r.entries.every(e => e && e.exId && Array.isArray(e.sets) && e.sets.every(s => s && typeof s === 'object')),
+  runs: r => isNum(r.date) && r.distance > 0 && r.duration > 0,
+  bodyweights: r => isNum(r.date) && isNum(+r.lb),
+  goals: r => isText(r.kind) && isNum(r.target),
+  settings: r => r.id === 'main',
+  foods: r => isText(r.name),
+  meals: r => isNum(r.at) && isText(r.name),
+  water: r => isNum(r.at),
+};
 export function importAll(obj) {
   const data = obj && obj.data;
   if (!data || typeof data !== 'object') throw new Error('That file is not a Gym Log backup.');
   let n = 0;
   for (const c of COLLS) {
     for (const rec of Object.values(data[c] || {})) {
+      if (!rec || typeof rec !== 'object' || !isText(rec.id) || !SOUND[c](rec)) continue;
       if (applyRemote(c, rec)) { meta.outbox[c + ':' + rec.id] = rec.updatedAt || 0; n++; }
     }
   }
