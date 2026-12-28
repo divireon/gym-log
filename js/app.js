@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.31.0'; // keep in step with version.json when publishing
+const VERSION = '1.31.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -457,7 +457,7 @@ function goalTitle(g) {
     case 'lift': return `${exName(g.exId)}: ${fmtNum(g.target, 1)} lb${repsTag(g)}`;
     case 'bodyweight': return `Body weight ${fmtNum(g.target, 1)} lb`;
     case 'run_dist': return `Run ${fmtNum(g.target, 2)} miles`;
-    case 'run_pace': return `Run a ${fmtClock(g.target)} /mi pace`;
+    case 'run_pace': { const t = fmtClock(g.target); return `Run ${/^(8|11|18)\b|^8\d/.test(t) ? 'an' : 'a'} ${t} /mi pace`; }
     case 'weekly': return `${g.target} workouts a week`;
   }
   return 'Goal';
@@ -469,7 +469,7 @@ function goalCard(g) {
   const p = goalProgress(g), weekly = g.kind === 'weekly';
   const badge = p.done ? `<span class="badge">${weekly ? 'Done this week' : 'Reached'}</span>` : `<span class="muted small">${Math.round(p.frac * 100)}%</span>`;
   const sub = p.cur == null
-    ? (g.kind === 'bodyweight' ? 'Log your weight to track this.' : g.kind === 'lift' ? 'Log this lift to start tracking.' : 'Log a run to start tracking.')
+    ? (g.kind === 'bodyweight' ? 'Log your weight to track this.' : g.kind === 'lift' ? (g.reps > 1 && sessionsFor(g.exId).length ? `No set of ${g.reps}+ reps yet.` : 'Log this lift to start tracking.') : 'Log a run to start tracking.')
     : `Now ${goalFmt(g, p.cur)}${repsTag(g)}${weekly ? ' this week' : ''} · Goal ${goalFmt(g, g.target)}${repsTag(g)}`;
   return `<button class="card goal ${p.done ? 'reached' : ''}" data-act="open" data-screen="goal" data-id="${g.id}">
     <div class="goal-top"><b class="clamp">${esc(goalTitle(g))}</b>${badge}</div>
@@ -514,9 +514,25 @@ function nextGoalBtns(g, compact = false) {
   return list.map((n, i) => `<button class="chip accent-chip" data-act="goal-next" data-id="${g.id}" data-i="${i}">${icon('plus', 14)}${esc(n.label)}</button>`).join('');
 }
 
+/** Whether the logged data still shows a reached goal (deleting or fixing a typo can undo it). */
+function goalStillMet(g) {
+  if (g.kind === 'bodyweight') { // weight goes up and down: any weigh-in that hit it counts
+    const start = goalStart(g), down = start != null && g.target < start;
+    return S.all('bodyweights').some(b => (down ? +b.lb <= g.target : +b.lb >= g.target));
+  }
+  return goalProgress({ ...g, achievedAt: null }).done;
+}
 function checkGoals() {
   for (const g of S.all('goals')) {
-    if (g.kind === 'weekly' || g.achievedAt) continue;
+    if (g.kind === 'weekly') continue;
+    if (g.achievedAt) {
+      if (!goalStillMet(g)) {
+        g.achievedAt = null;
+        S.put('goals', g);
+        const seen = { ...(S.getMeta('goalsSeen') || {}) }; delete seen[g.id]; S.setMeta('goalsSeen', seen);
+      }
+      continue;
+    }
     if (goalProgress(g).done) {
       g.achievedAt = Date.now();
       S.put('goals', g);
@@ -664,8 +680,8 @@ function tick() {
 setInterval(tick, 250);
 
 const restAlertText = label => `${label} · time for your next set`;
-function startRest(sec, label) {
-  rest = { endAt: Date.now() + sec * 1000, total: sec, label, alerted: false };
+function startRest(sec, label, setId = null) {
+  rest = { endAt: Date.now() + sec * 1000, total: sec, label, alerted: false, setId };
   S.setMeta('rest', rest);
   restMode = null;
   renderRest();
@@ -709,7 +725,8 @@ function restAlert() {
 let wakeLock = null, wakeBusy = false;
 async function syncWakeLock() {
   if (!('wakeLock' in navigator) || wakeBusy) return;
-  const want = !!activeWorkout() && S.settings().wakeLock && document.visibilityState === 'visible';
+  const w = activeWorkout();
+  const want = !!w && !w.pausedAt && S.settings().wakeLock && document.visibilityState === 'visible'; // paused: let the screen sleep
   wakeBusy = true;
   try {
     if (want && !wakeLock) {
@@ -1196,6 +1213,7 @@ function discardWorkout(w) {
   S.remove('workouts', w.id);
   S.setMeta('activeWorkoutId', null);
   clearRest();
+  checkGoals();
   render(true);
 }
 /**
@@ -1921,6 +1939,7 @@ const PROTEIN_PER_LB = 0.8;
 let foodDay = null;    // start of the day being viewed (null = today)
 let foodDraft = null;  // targets form
 const foodDayT = () => foodDay ?? startOfDay(Date.now());
+const dayWord = d => (d === startOfDay(Date.now()) ? 'today' : dateLabel(d).replace(/^Yesterday$/, 'yesterday'));
 const latestBw = () => { const l = S.all('bodyweights').sort((a, b) => b.date - a.date)[0]; return l ? +l.lb : null; };
 const mealKcal = m => (+m.qty || 1) * (+m.kcal1 || 0);
 const mealProtein = m => (+m.qty || 1) * (+m.protein1 || 0);
@@ -2199,7 +2218,7 @@ function openAmountSheet({ dbId, mealId }) {
       <p class="amt-total" id="amt-total"></p>
       ${m ? `<label class="field"><span>Time</span><input class="input" type="time" data-bind="amt-time" value="${timeVal}"></label>` : ''}
       <div class="stack">
-        <button class="btn primary big block" data-act="amt-save">${m ? 'Save' : `${icon('plus', 18)} Add to ${foodDayT() === startOfDay(Date.now()) ? 'today' : dateLabel(foodDayT())}`}</button>
+        <button class="btn primary big block" data-act="amt-save">${m ? 'Save' : `${icon('plus', 18)} Add to ${dayWord(foodDayT())}`}</button>
         ${m ? '<button class="btn ghost danger-text block" data-act="fe-delete">Delete</button>' : ''}
       </div>
       <p class="faint small" style="margin:6px 2px 0">${f.scanned ? 'From the package label (Open Food Facts). Saved in My foods.' : 'Typical values; brands vary a little.'}</p>
@@ -2360,7 +2379,7 @@ function openFoodForm(mode, opts = {}) {
       </div>
       ${adds ? `<label class="row-item check-row"><span>Save to My foods<small class="faint block">Add it again later in one tap</small></span><input type="checkbox" class="switch" data-bind="ff-save" ${save ? 'checked' : ''}></label>` : ''}
       <div class="stack">
-        <button class="btn primary big block" data-act="ff-submit">${adds ? `${icon('plus', 18)} Add to ${foodDayT() === startOfDay(Date.now()) ? 'today' : dateLabel(foodDayT())}` : 'Save'}</button>
+        <button class="btn primary big block" data-act="ff-submit">${adds ? `${icon('plus', 18)} Add to ${dayWord(foodDayT())}` : 'Save'}</button>
         ${mode === 'edit' ? '<button class="btn ghost danger-text block" data-act="ff-delete">Delete food</button>' : ''}
       </div>
     </div>`, { kind: 'food-form', mode, id: opts.id || null, draft: { ...draft, save } }, 'top');
@@ -2847,9 +2866,10 @@ const ACTIONS = {
   'fe-delete': () => {
     const st = sheetState;
     if (!st || (st.kind !== 'meal' && st.kind !== 'amount') || !st.id) return;
-    S.remove('meals', st.id);
+    const id = st.id;
+    S.remove('meals', id);
     sheetState = null; closeSheet(); render();
-    toast('Removed');
+    toastUndo('Removed', () => { const m = S.get('meals', id); if (m) { S.put('meals', { ...m, deleted: false }); render(); } });
   },
   'fd-set': el => {
     foodDraft[el.dataset.k] = el.dataset.v;
@@ -2888,7 +2908,11 @@ const ACTIONS = {
     if (!w) return;
     const { en, s, j } = findSet(w, el);
     if (!s) return;
-    if (s.done) { s.done = false; recomputePRs(w, en.exId); S.put('workouts', w); render(); return; }
+    if (s.done) {
+      s.done = false; recomputePRs(w, en.exId); S.put('workouts', w); checkGoals();
+      if (rest && rest.setId === s.id && rest.endAt > Date.now()) clearRest(); // tapped ✓ by mistake: no rest, no buzz
+      render(); return;
+    }
     // Empty boxes take the suggested numbers. If there are none (first time doing this exercise),
     // the set is still checked and rest starts. The numbers can be filled in during rest.
     const t = exType(en.exId);
@@ -2910,12 +2934,12 @@ const ACTIONS = {
     const i = w.entries.indexOf(en), pos = ssPos(w.entries, i);
     let rested = false, nextUp = null;
     if (isWarm(s)) {
-      if (e && e.rest > 0) { startRest(Math.min(60, e.rest), e.name); rested = true; } // warm-ups: a short breather
+      if (e && e.rest > 0) { startRest(Math.min(60, e.rest), e.name, s.id); rested = true; } // warm-ups: a short breather
     } else if (pos && !pos.last) {
       nextUp = w.entries[i + 1];
     } else {
       const restFor = pos ? Math.max(...pos.members.map(m => (ex(m.exId) || {}).rest || 0)) : e && e.rest;
-      if (restFor > 0) { startRest(restFor, pos ? 'Superset' : e.name); rested = true; }
+      if (restFor > 0) { startRest(restFor, pos ? 'Superset' : e.name, s.id); rested = true; }
     }
     if (nextUp) toast(`Superset: now ${exName(nextUp.exId)}`);
     else if (setMissing(t, s)) toast(rested ? 'Rest started. Tap the boxes to add your numbers.' : 'Tap the boxes to add your numbers.');
@@ -2982,14 +3006,17 @@ const ACTIONS = {
   'remove-set': el => {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en || en.sets.length < 2) return;
-    en.sets.pop(); S.put('workouts', w); render();
+    const gone = en.sets.pop(); if (gone.done) recomputePRs(w, en.exId);
+    S.put('workouts', w); if (gone.done) checkGoals(); render();
   },
   'swipe-del': el => deleteSet(el.closest('[data-entry]').dataset.entry, el.closest('.swipe').dataset.set),
   'remove-entry': async el => {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en) return;
     if (en.sets.some(s => s.done) && !(await confirmBox(`Remove ${exName(en.exId)}?`, 'Its logged sets will be removed from this workout.', 'Remove', true))) return;
-    w.entries = normalizeSS(w.entries.filter(x => x !== en)); S.put('workouts', w); render();
+    w.entries = normalizeSS(w.entries.filter(x => x !== en)); S.put('workouts', w);
+    if (en.sets.some(s => s.done)) checkGoals();
+    render();
   },
   'rest-sheet': el => openRestSheet(el.dataset.ex),
   'set-rest': el => {
@@ -3092,6 +3119,7 @@ const ACTIONS = {
   'delete-workout': async el => {
     if (!(await confirmBox('Delete this workout?', 'This can’t be undone.', 'Delete', true))) return;
     S.remove('workouts', el.dataset.id);
+    checkGoals();
     toast('Workout deleted');
     back();
   },
@@ -3127,7 +3155,11 @@ const ACTIONS = {
   },
 
   // runs
-  'run-start': () => { const c = rcGet(); c.startAt = Date.now(); S.setMeta('runClock', c); render(); },
+  'run-start': () => {
+    const c = rcGet();
+    if (runForm && !runForm.id && runForm.time === fmtClock(c.acc / 1000)) runForm.time = ''; // filled in by Pause, not typed
+    c.startAt = Date.now(); S.setMeta('runClock', c); render();
+  },
   'run-pause': () => {
     const c = rcGet();
     if (c.startAt) { c.acc += Date.now() - c.startAt; c.startAt = null; }
@@ -3162,6 +3194,7 @@ const ACTIONS = {
     if (!(await confirmBox('Delete this run?', 'This can’t be undone.', 'Delete', true))) return;
     S.remove('runs', runForm.id);
     runForm = null;
+    checkGoals();
     back();
   },
 
@@ -3244,7 +3277,7 @@ const ACTIONS = {
   },
   'del-bw': async el => {
     if (!(await confirmBox('Delete this entry?', '', 'Delete', true))) return;
-    S.remove('bodyweights', el.dataset.id); render();
+    S.remove('bodyweights', el.dataset.id); checkGoals(); render();
   },
 
   // updates
@@ -3386,7 +3419,9 @@ function deleteSet(entryId, setId) {
   if (j < 0) return;
   const [s] = en.sets.splice(j, 1);
   if (s.done) recomputePRs(w, en.exId);
-  S.put('workouts', w); swipeOpen = null; render();
+  S.put('workouts', w); swipeOpen = null;
+  if (s.done) checkGoals();
+  render();
   toastUndo('Set deleted', () => {
     const w2 = activeWorkout(), en2 = w2 && w2.entries.find(x => x.id === entryId);
     if (!en2) return;
@@ -3485,6 +3520,7 @@ function endEntryDrag(g) {
 
 document.addEventListener('pointerdown', e => {
   if ((e.pointerType === 'mouse' && e.button !== 0) || !e.isPrimary) return;
+  eatClick = false; // a new touch: the last gesture's click, if any, has already come and gone
   if (gesture) dropStaleGesture(); // its release never reached us
   if (swipeOpen && !swipeOpen.isConnected) swipeOpen = null;
   const wrap = e.target.closest('.swipe');
@@ -3566,7 +3602,7 @@ document.addEventListener('change', async e => {
     const n = S.importAll(JSON.parse(await el.files[0].text()));
     toast(`Imported ${n} record${n === 1 ? '' : 's'}`);
     render();
-  } catch (err) { toast(err.message || 'Import failed'); }
+  } catch (err) { toast(err instanceof SyntaxError ? 'That file is not a Gym Log backup.' : (err.message || 'Import failed')); }
   el.value = '';
 });
 // iOS Safari ignores user-scalable=no, so also cancel its pinch gestures directly.
