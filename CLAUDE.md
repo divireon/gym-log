@@ -11,7 +11,7 @@ The owner uses it as an installed home-screen app on an iPhone 18 Pro and syncs 
 
 Vanilla JS ES modules, no build step, no dependencies. Dark UI (charcoal `#121214` background since v1.32.0, teal accent), compact.
 See-through bars use `rgba(var(--bg-rgb), a)` so they follow the background color; the owner picked charcoal over pure black.
-Look since v1.30.0: iOS "Liquid Glass" style. Floating glass pill tab bar with a gliding highlight
+Look since v1.30.0: iOS "Liquid Glass" style. Floating glass pill tab bar with four tabs (Workout, Nutrition, Progress, History) and a gliding highlight; Settings is a screen (`open('settings')` / `openSettings()`) reached from the gear at the top right of the Workout page (owner's wish, v1.33.0)
 (`renderTabbar`, drawn once and kept; shrinks while scrolling down via `onScroll`), large titles with a small
 glass title bar (`#navbar`) once they scroll away, capsule buttons, rounder cards (`--r: 16px`), glass sheets
 with a grabber (drag down to close; a lifeless copy slides away on close: `sheetGhost`). Motion copies the
@@ -48,7 +48,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.32.0)
+## Features (current: v1.33.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; pause a workout (button next to Finish: clock stops, rest is cleared, ✓ on a set resumes; `pausedAt` + total `paused` ms on the workout, every length goes through `wLen(w)`); lock-screen push buzz when rest ends (the in-app beep was removed on

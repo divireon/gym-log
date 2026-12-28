@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.32.0'; // keep in step with version.json when publishing
+const VERSION = '1.33.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -96,6 +96,7 @@ const P = {
   dumbbell: '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>',
   history: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   chart: '<path d="M4 19.5h16M7 16v-4.5M12 16V7.5M17 16v-8"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -621,7 +622,7 @@ const rowKey = el => el.dataset.set ? 's' + el.dataset.set : 'e' + el.dataset.en
 const rowKeys = () => new Set([...app.querySelectorAll(ROWS)].map(rowKey));
 
 // The bar is drawn once and kept, so its highlight can glide from tab to tab.
-const TAB_LIST = [['workout', 'Workout', 'dumbbell'], ['food', 'Nutrition', 'food'], ['progress', 'Progress', 'chart'], ['history', 'History', 'history'], ['settings', 'Settings', 'sliders']];
+const TAB_LIST = [['workout', 'Workout', 'dumbbell'], ['food', 'Nutrition', 'food'], ['progress', 'Progress', 'chart'], ['history', 'History', 'history']]; // Settings: the gear on the Workout page
 function renderTabbar() {
   const fresh = !tabbar.firstElementChild;
   if (fresh) tabbar.innerHTML = `<i class="tab-pill"></i>` + TAB_LIST.map(([k, label, ic]) =>
@@ -1245,7 +1246,7 @@ function viewHome() {
   const routines = S.all('routines').sort((a, b) => a.name.localeCompare(b.name));
   const wk = activities().filter(t => t >= weekStart(Date.now())).length;
   const fins = finished();
-  return `<header class="top"><h1>Workout</h1></header>
+  return `<header class="top"><h1>Workout</h1><button class="icon-btn gear-btn" data-act="open" data-screen="settings" aria-label="Settings">${icon('gear', 22)}</button></header>
     ${updateBanner()}
     <div class="stats3">
       <div class="stat"><b>${wk}</b><span>this week</span></div>
@@ -2512,7 +2513,7 @@ function logBodyWeight(lb) {
 function viewSettings() {
   const st = S.settings();
   const sw = (key, label, note = '') => `<label class="row-item"><span>${label}${note ? `<small class="faint block">${note}</small>` : ''}</span><input type="checkbox" class="switch" data-bind="set-${key}" ${st[key] ? 'checked' : ''}></label>`;
-  return `<header class="top"><h1>Settings</h1></header>
+  return `${topBar('Settings')}
     ${updateBanner()}
     <button class="card tour-cta" data-act="start-tour">${icon('play', 26)}
       <span><b>Take the tour</b><small>The basics in about a minute, using sample workouts. Your own data isn’t touched.</small></span>${icon('chev', 18)}</button>
@@ -2684,7 +2685,6 @@ const TABS = {
   history: viewHistory,
   progress: viewProgress,
   food: viewFood,
-  settings: viewSettings,
 };
 const SCREENS = {
   workout: viewWorkoutDetail,
@@ -2697,7 +2697,10 @@ const SCREENS = {
   'food-targets': viewFoodTargets,
   foods: viewFoods,
   bodyweight: viewBodyweight,
+  settings: viewSettings,
 };
+/** Settings is a screen opened from the Workout page's gear. */
+function openSettings() { go('workout'); open('settings'); }
 const ON_OPEN = {
   'food-targets': () => {
     const p = S.settings().food || {};
@@ -3664,8 +3667,8 @@ const TOUR_STEPS = [
   { target: '.food-sum', title: 'Nutrition', text: 'Track <b>calories, protein and water</b> each day. Tap <b>Add food</b> to search everyday foods or save your own.', before: () => { foodDay = null; go('food'); } },
   { target: '.card.goal', title: 'Progress', text: 'Goals, your weekly streak, strength records, runs and body weight. Tap <b>Edit sections</b> at the bottom to reorder or hide them.', before: () => { tourHome(); go('progress'); } },
   { target: '.card.hist', title: 'History', text: 'Every workout and run, newest first. Tap one to see every set.', before: () => { tourHome(); go('history'); } },
-  { target: '#sync-card', title: 'Sync', text: 'Sign in to keep your phone and computer in sync. The app also works offline.', before: () => go('settings') },
-  { title: 'That’s it!', text: 'Tap <b>Done</b> to get back to your own data. You can replay this from <b>Settings</b>.', before: () => go('settings') },
+  { target: '#sync-card', title: 'Sync', text: 'Sign in to keep your phone and computer in sync. The app also works offline.', before: () => { if (nav.screen !== 'settings') openSettings(); } },
+  { title: 'That’s it!', text: 'Tap <b>Done</b> to get back to your own data. You can replay this from <b>Settings</b>.', before: () => { if (nav.screen !== 'settings') openSettings(); } },
 ];
 
 function startTutorial() {
@@ -3680,7 +3683,7 @@ function startTutorial() {
       if (!sheetEl.hidden) closeSheet();
       S.exitDemo();
       rest = S.getMeta('rest') || null; restMode = null; renderRest();
-      go('settings');
+      openSettings();
       toast('Tour finished. Your own data is back.');
     },
   });
