@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.33.0'; // keep in step with version.json when publishing
+const VERSION = '1.34.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1276,6 +1276,7 @@ function viewActive(w) {
   return `<header class="top sticky wk-head">
       <div class="wk-title"><input class="title-input" data-bind="w-name" value="${esc(w.name)}" aria-label="Workout name" enterkeyhint="done">
         <div class="muted small row wk-clock${w.pausedAt ? ' paused' : ''}" style="gap:5px">${icon(w.pausedAt ? 'pause' : 'timer', 15)}${w.pausedAt ? '<b>Paused</b> · ' : ''}<span data-clock="workout"></span></div></div>
+      <button class="icon-btn gear-btn" data-act="open" data-screen="settings" aria-label="Settings">${icon('gear', 20)}</button>
       <button class="icon-btn wk-pause${w.pausedAt ? ' on' : ''}" data-act="pause-workout" aria-label="${w.pausedAt ? 'Resume workout' : 'Pause workout'}">${icon(w.pausedAt ? 'resume' : 'pause', 20)}</button>
       <button class="btn primary sm" data-act="finish">Finish</button>
     </header>
