@@ -8,7 +8,7 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 
-const VERSION = '1.34.0'; // keep in step with version.json when publishing
+const VERSION = '1.35.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -579,8 +579,66 @@ window.addEventListener('popstate', e => {
   if (changed) { navDir = -1; render(true); }
 });
 
+// ---------- theme ----------
+// Settings → Look: accent color + background. Saved in settings (so it syncs) and in localStorage
+// 'gym.theme' so index.html can paint the right colors before the app loads.
+const ACCENTS = {
+  teal: ['Teal', '#2dd4bf', '#14b8a6', '#00201b'],
+  blue: ['Blue', '#4f9dff', '#2f80ed', '#001a33', { '--run': '#2dd4bf' }, 'Runs and water switch to teal so they stand apart from the accent.'],
+  volt: ['Volt', '#c8f04a', '#a8d020', '#1a2400'],
+  orange: ['Orange', '#ff8a3d', '#f06c14', '#2a1200', { '--burn': '#fb7185', '--burn-soft': 'rgba(251, 113, 133, .14)' }, 'Burn sets switch to rose so they stand apart from the accent.'],
+  violet: ['Violet', '#a78bfa', '#8b5cf6', '#1a0f3d', { '--violet': '#f472b6' }, 'Protein bars switch to pink so they stand apart from the accent.'],
+  red: ['Red', '#ff5a66', '#e63946', '#2b0508', { '--danger': '#dc2626' }, 'Delete buttons use a deeper red.'],
+  pink: ['Pink', '#f472b6', '#ec4899', '#2b0a1c'],
+  gold: ['Gold', '#f5c542', '#e0a800', '#2a1f00', { '--gold': '#d4dce4', '--gold-soft': 'rgba(212, 220, 228, .12)' }, 'Records (PRs) switch to silver so they stand apart from the accent.'],
+};
+const THEME_DEFAULTS = { '--run': '#60a5fa', '--burn': '#fb923c', '--burn-soft': 'rgba(251, 146, 60, .14)', '--violet': '#a78bfa', '--danger': '#f87171', '--gold': '#f5b942', '--gold-soft': 'rgba(245, 185, 66, .14)' };
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mixHex = (a, b, p) => { const A = hexRGB(a), B = hexRGB(b); return '#' + A.map((v, i) => Math.round(B[i] + (v - B[i]) * p).toString(16).padStart(2, '0')).join(''); };
+const rgbOf = h => hexRGB(h).join(', ');
+const BGS = {
+  black: ['Pure black', () => ({ bg: '#000000', s1: '#0e1012', s2: '#16191c', s3: '#1f2327', line: '#1c2024', glass: 'rgba(28, 31, 35, .62)', rest: 'rgba(34, 38, 43, .8)', live: '#1c1f23', sheet: 'rgba(22, 25, 28, .86)', ss2: '#23272c', ss3: '#2c3137', sline: '#2a2f35', tour: '#2c333a' })],
+  charcoal: ['Charcoal', () => ({ bg: '#121214', s1: '#1c1c1f', s2: '#26262a', s3: '#303035', line: '#2a2a2e', glass: 'rgba(46, 46, 51, .66)', rest: 'rgba(48, 48, 53, .84)', live: '#2e2e33', sheet: 'rgba(38, 38, 42, .88)', ss2: '#323237', ss3: '#3b3b41', sline: '#3a3a40', tour: '#3a3a40' })],
+  tinted: ['Tinted', a => {
+    const m = (b, p) => mixHex(a, b, p), glass = m('#26262a', .14), rest = m('#2a2a2e', .14), sheet = m('#1e1e22', .12);
+    return { bg: m('#050505', .07), s1: m('#0f0f11', .10), s2: m('#19191c', .15), s3: m('#222226', .18), line: m('#1c1c1f', .14),
+      glass: `rgba(${rgbOf(glass)}, .66)`, rest: `rgba(${rgbOf(rest)}, .84)`, live: rest, sheet: `rgba(${rgbOf(sheet)}, .88)`,
+      ss2: m('#2a2a2f', .15), ss3: m('#333338', .16), sline: m('#313136', .15), tour: m('#313136', .15) };
+  }],
+};
+const themeOf = st => [ACCENTS[st.accent] ? st.accent : 'teal', BGS[st.bg] ? st.bg : 'black'];
+let themeKey = '';
+function applyTheme() {
+  if (S.isDemo()) return; // the tour's sample data keeps your colors
+  const [ak, bk] = themeOf(S.settings());
+  if (themeKey === ak + bk) return;
+  themeKey = ak + bk;
+  const a = ACCENTS[ak], b = BGS[bk][1](a[1]);
+  const v = { ...THEME_DEFAULTS, ...(a[4] || {}),
+    '--accent': a[1], '--accent-rgb': rgbOf(a[1]), '--accent-strong': a[2], '--on-accent': a[3],
+    '--bg': b.bg, '--bg-rgb': rgbOf(b.bg), '--surface': b.s1, '--surface-2': b.s2, '--surface-3': b.s3, '--line': b.line,
+    '--glass': b.glass, '--rest-bg': b.rest, '--live-ring': b.live, '--sheet-bg': b.sheet,
+    '--sheet-s2': b.ss2, '--sheet-s3': b.ss3, '--sheet-line': b.sline, '--tour-line': b.tour };
+  const root = document.documentElement.style;
+  for (const k in v) root.setProperty(k, v[k]);
+  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = b.bg;
+  try { localStorage.setItem('gym.theme', JSON.stringify(v)); } catch {}
+}
+function lookHTML() {
+  const [ak, bk] = themeOf(S.settings());
+  return `<div class="section-head"><h2>Look</h2></div>
+    <div class="card pad look">
+      <div class="look-label">Accent color · ${ACCENTS[ak][0]}</div>
+      <div class="swatches">${Object.entries(ACCENTS).map(([k, a]) => `<button class="swatch${k === ak ? ' on' : ''}" data-act="set-accent" data-k="${k}" style="--c:${a[1]};color:${a[3]}" aria-label="${a[0]}" aria-pressed="${k === ak}">${k === ak ? icon('check', 18) : ''}</button>`).join('')}</div>
+      <div class="look-label">Background</div>
+      <div class="chips">${Object.entries(BGS).map(([k, b]) => `<button class="chip${k === bk ? ' on' : ''}" data-act="set-bg" data-k="${k}" aria-pressed="${k === bk}">${b[0]}</button>`).join('')}</div>
+      ${ACCENTS[ak][5] || bk === 'tinted' ? `<p class="faint small look-note">${[ACCENTS[ak][5], bk === 'tinted' ? 'Tinted gives the background a hint of the accent color.' : ''].filter(Boolean).join(' ')}</p>` : ''}
+    </div>`;
+}
+
 // ---------- render ----------
 function render(top = false) {
+  applyTheme();
   if (document.body.classList.contains('reordering')) return; // mid-drag: the drop renders
   let html;
   try {
@@ -2518,6 +2576,7 @@ function viewSettings() {
     ${updateBanner()}
     <button class="card tour-cta" data-act="start-tour">${icon('play', 26)}
       <span><b>Take the tour</b><small>The basics in about a minute, using sample workouts. Your own data isn’t touched.</small></span>${icon('chev', 18)}</button>
+    ${lookHTML()}
     <div class="section-head"><h2>Rest timer</h2></div>
     <div class="card list">
       <label class="row-item"><span>Default rest for new exercises</span>
@@ -3285,7 +3344,13 @@ const ACTIONS = {
   },
 
   // updates
-  'check-update': () => { toast('Checking…'); checkForUpdate(true); },
+  'check-update': async () => {
+    toast('Checking…');
+    await checkForUpdate(true);
+    if (updateInfo) { toast(`Updating to v${updateInfo.version}…`); applyUpdate(); } // found one: install it right away
+  },
+  'set-accent': el => { if (!ACCENTS[el.dataset.k]) return; S.setSettings({ accent: el.dataset.k }); popSel = `.swatch[data-k="${el.dataset.k}"]`; render(); },
+  'set-bg': el => { if (!BGS[el.dataset.k]) return; S.setSettings({ bg: el.dataset.k }); render(); },
   'apply-update': () => applyUpdate(),
   'apply-update-force': async () => {
     if (await confirmBox('Reload the latest version?', 'Re-downloads the app files and restarts it. Your workouts and settings stay on this device.', 'Reload')) applyUpdate();

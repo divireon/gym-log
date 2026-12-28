@@ -9,12 +9,14 @@
   --text: #eceef0;
   --muted: #8e969f;
   --faint: #5a626b;
+  /* accent and background can be changed in Settings → Look (applyTheme in app.js sets these on <html>) */
   --accent: #2dd4bf;
+  --accent-rgb: 45, 212, 191;
   --accent-strong: #14b8a6;
   --on-accent: #00201b;
-  --accent-soft: rgba(45, 212, 191, .12);
-  --good: #2dd4bf;
-  --good-soft: rgba(45, 212, 191, .09);
+  --accent-soft: rgba(var(--accent-rgb), .12);
+  --good: var(--accent);
+  --good-soft: rgba(var(--accent-rgb), .09);
   --gold: #f5b942;
   --gold-soft: rgba(245, 185, 66, .14);
   --run: #60a5fa;
@@ -32,6 +34,11 @@
   --foot: calc(var(--tab-h) + var(--tab-b));
   /* glass */
   --glass: rgba(28, 31, 35, .62);
+  --rest-bg: rgba(34, 38, 43, .8);
+  --live-ring: #1c1f23;
+  --sheet-bg: rgba(22, 25, 28, .86);
+  --sheet-s2: #23272c; --sheet-s3: #2c3137; --sheet-line: #2a2f35;
+  --tour-line: #2c333a;
   --glass-line: rgba(255, 255, 255, .1);
   --glass-blur: blur(22px) saturate(180%);
   /* motion, same curves as the Isabella app: a spring with a little overshoot, and a smooth arrival */
@@ -150,7 +157,7 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 .wk-title { flex: 1; min-width: 0; }
 .wk-pause { flex: none; background: var(--surface-2); }
 .wk-head .icon-btn.gear-btn { width: 36px; height: 36px; margin-right: 0; }
-.wk-pause.on { background: var(--accent); color: #000; }
+.wk-pause.on { background: var(--accent); color: var(--on-accent); }
 .wk-clock.paused { color: var(--accent); }
 .wk-clock b { font-weight: 600; }
 .title-input {
@@ -168,6 +175,14 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 .chip.on { background: var(--accent-soft); color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .chips .chip { padding: 9px 14px; font-size: 15px; }
+/* Settings → Look */
+.look-label { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 10px; }
+.swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; justify-items: center; margin-bottom: 18px; }
+.swatch { width: 100%; max-width: 38px; aspect-ratio: 1; border-radius: 50%; background: var(--c); display: grid; place-items: center; transition: scale .4s var(--spring), box-shadow .2s; }
+.swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.swatch:active { scale: .88; }
+.look .chips { margin-top: 0; }
+.look-note { margin: 12px 0 0; }
 
 .sug { display: flex; gap: 7px; align-items: flex-start; margin: 0 4px 8px; padding: 7px 10px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: 13px; line-height: 1.35; }
 .sug .i { margin-top: 1px; }
@@ -237,7 +252,7 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 .rest {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 20;
   bottom: calc(var(--foot) + 10px); width: min(612px, calc(100% - 24px));
-  background: rgba(34, 38, 43, .8); border: 1px solid var(--glass-line); border-radius: 22px; overflow: hidden;
+  background: var(--rest-bg); border: 1px solid var(--glass-line); border-radius: 22px; overflow: hidden;
   backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .08);
 }
@@ -265,14 +280,14 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 .tabbar.mini { scale: .86; translate: 0 6px; }
 .tab-pill {
   position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 4); border-radius: 27px;
-  background: rgba(45, 212, 191, .15); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1);
+  background: rgba(var(--accent-rgb), .15); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1);
   translate: calc(var(--i, 0) * 100%) 0; transition: translate .55s var(--spring);
 }
 .tab { position: relative; flex: 1; min-width: 0; border-radius: 27px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted); font-size: 11px; font-weight: 600; transition: color .25s; }
 .tab .i { transition: scale .4s var(--spring); }
 .tab:active .i { scale: .84; }
 .tab.on { color: var(--accent); }
-.live { display: none; position: absolute; top: 8px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #1c1f23; }
+.live { display: none; position: absolute; top: 8px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--live-ring); }
 .tabbar.has-live .live { display: block; }
 /* the page fades out behind the bar */
 body::after { content: ""; position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--foot) + 20px); z-index: 14; pointer-events: none; background: linear-gradient(rgba(var(--bg-rgb), 0), rgba(var(--bg-rgb), .7) 75%); }
@@ -291,12 +306,12 @@ body.kb-open .sheet-panel { padding-bottom: 0; }
   position: relative; width: 100%; max-width: 640px; margin: 0 auto; max-height: 85vh;
   max-height: min(85dvh, calc(var(--vv-h, 100dvh) - 8px));
   display: flex; flex-direction: column; border: 1px solid var(--glass-line); border-bottom: 0;
-  background: rgba(22, 25, 28, .86); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%);
+  background: var(--sheet-bg); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%);
   box-shadow: 0 -8px 40px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .08);
   border-radius: 28px 28px 0 0; padding-top: 12px; padding-bottom: var(--safe-b); animation: sheet-up .5s var(--smooth);
 }
 /* the glass panel is lighter than the page, so buttons and fields inside it step up a shade to stay visible */
-.sheet-panel { --surface-2: #23272c; --surface-3: #2c3137; --line: #2a2f35; }
+.sheet-panel { --surface-2: var(--sheet-s2); --surface-3: var(--sheet-s3); --line: var(--sheet-line); }
 @keyframes sheet-up { from { transform: translateY(100%); } }
 @keyframes sheet-down { from { transform: translateY(-100%); } }
 /* grabber: pull the panel down by it (or by the title) to close */
@@ -417,7 +432,7 @@ input[type="date"].input { -webkit-appearance: none; appearance: none; min-heigh
 .heatmap { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; grid-template-columns: auto; grid-auto-columns: 1fr; gap: 3px; }
 .hm-day { font-size: 9px; line-height: 1; color: var(--faint); align-self: center; padding-right: 3px; }
 .hm { display: block; aspect-ratio: 1; border-radius: 3px; background: var(--surface-2); }
-.hm.l1 { background: rgba(45, 212, 191, .45); }
+.hm.l1 { background: rgba(var(--accent-rgb), .45); }
 .hm.l2 { background: var(--accent); }
 .hm.today { box-shadow: inset 0 0 0 1.5px var(--text); }
 .hm.future { background: transparent; }
@@ -501,7 +516,7 @@ body.kb-open .toast { bottom: auto; top: calc(var(--vv-top, 0px) + var(--vv-h, 1
 }
 .tour-card {
   position: absolute; left: 12px; right: 12px; max-width: 520px; margin: 0 auto;
-  background: var(--surface-3); border: 1px solid #2c333a; border-radius: 16px;
+  background: var(--surface-3); border: 1px solid var(--tour-line); border-radius: 16px;
   padding: 12px 16px 14px; box-shadow: 0 16px 40px rgba(0, 0, 0, .6);
 }
 .tour-card.at-top { top: calc(var(--safe-t) + 12px); }
@@ -573,7 +588,7 @@ body.kb-open .toast { bottom: auto; top: calc(var(--vv-top, 0px) + var(--vv-h, 1
 .ss-join-wrap { display: flex; justify-content: center; margin: -4px 0 4px; }
 .ss-join-wrap.on { margin: -8px 0 0; position: relative; z-index: 1; }
 .ss-join { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; color: var(--faint); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
-.ss-join.on { background: var(--accent); color: #00140f; font-weight: 600; }
+.ss-join.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .entry.ss:not(.ss-last) { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .entry.ss:not(.ss-first) { border-top-left-radius: 0; border-top-right-radius: 0; }
 .ss-join-wrap.on + .entry.ss { margin-top: -8px; }

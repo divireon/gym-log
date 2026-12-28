@@ -9,8 +9,12 @@ The owner uses it as an installed home-screen app on an iPhone 18 Pro and syncs 
 
 ## Stack and files
 
-Vanilla JS ES modules, no build step, no dependencies. Dark UI (OLED pure black, teal accent), compact. The owner tried a charcoal background (v1.32.0) and went back to black: keep it.
-See-through bars use `rgba(var(--bg-rgb), a)` so they follow the background color.
+Vanilla JS ES modules, no build step, no dependencies. Dark UI, compact. Default look is OLED pure black + teal (the owner's pick), changeable in Settings → Look (v1.35.0):
+8 accents (`ACCENTS`) and 3 backgrounds (`BGS`: pure black, charcoal, tinted) in `// ---------- theme ----------`;
+`applyTheme()` (called from `render`, skipped in demo mode) sets CSS variables on `<html>`, saves them in localStorage
+`gym.theme`, and an inline script in index.html applies them before first paint. Accents that clash with a fixed color
+swap it (blue → runs teal, orange → burn rose, violet → protein pink, red → deeper danger, gold → PRs silver).
+Never hard-code theme colors in CSS: use the variables (`--accent-rgb`, `--bg-rgb`, `--sheet-*`, `--rest-bg`, ...).
 Look since v1.30.0: iOS "Liquid Glass" style. Floating glass pill tab bar with four tabs (Workout, Nutrition, Progress, History) and a gliding highlight; Settings is a screen (`open('settings')` / `openSettings()`) reached from the gear at the top right of the Workout page and next to Pause in a running workout (owner's wish, v1.33.0)
 (`renderTabbar`, drawn once and kept; shrinks while scrolling down via `onScroll`), large titles with a small
 glass title bar (`#navbar`) once they scroll away, capsule buttons, rounder cards (`--r: 16px`), glass sheets
@@ -48,7 +52,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.34.0)
+## Features (current: v1.35.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; pause a workout (button next to Finish: clock stops, rest is cleared, ✓ on a set resumes; `pausedAt` + total `paused` ms on the workout, every length goes through `wLen(w)`); lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -57,7 +61,7 @@ weight", per-exercise rep range + weight jump); stall alerts (`stallFor`: best e
 consistency heatmap (Sun–Sat rows, labeled); Progress and Nutrition sections reorderable + hideable (`SECTION_SETS` in app.js; `settings.progressOrder` / `progressHidden`, `foodOrder` / `foodHidden`; Nutrition bars next to each other share a card); body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
 burn (drop) sets as a plain marker; warm-up sets (`warm: true`, auto-filled from the working weight, left out of PRs/volume/suggestions); supersets (shared `ss` id on entries and routine items, rest only after the last one); ~330 built-in exercises; Nutrition tab (internal key `food`; daily calories + protein, "My foods"
 one-tap list, built-in everyday foods with amount + unit (meals carry `dbId`/`qty`/`unit`; recents re-add the last amount; switching the unit never changes the number, owner's wish), quick add, water (collection `water` {at, oz}, goal `settings.food.water`, default 75 oz), targets from Mifflin-St Jeor + latest body weight, profile in `settings.food`,
-collections `foods` and `meals`); cloud sync; backup export/import; in-app updates;
+collections `foods` and `meals`); cloud sync; backup export/import; in-app updates (Settings → Check for updates installs a found update right away);
 7-day nutrition averages + daily bars; barcode scan → Open Food Facts lookup, scanned foods saved in `foods` with `barcode`/`per100`/`units`;
 guided tour with sample data (Settings → Take the tour).
 
