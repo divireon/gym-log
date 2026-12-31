@@ -157,6 +157,11 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 .routine-main { flex: 1; min-width: 0; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .routine-name { font-weight: 600; font-size: 16px; }
 .day-card.off { opacity: .75; }
+.home-card { padding: 12px 14px; }
+.home-mins { display: flex; gap: 8px; margin-top: 10px; }
+.home-mins .btn { flex: 1; }
+.home-seg { margin-bottom: 10px; }
+.how { margin: 0 6px 8px; }
 .day-card.off .routine-main { cursor: default; }
 .badge.up-next, .badge.tag-main { background: var(--accent-soft); color: var(--accent); }
 .day-card .badge, .day-ex .badge { display: inline-block; vertical-align: 2px; margin-left: 4px; }

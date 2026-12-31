@@ -4,10 +4,10 @@
 // Every download asks the server for the newest file ("no-cache" / "reload"), so a fresh publish is never
 // hidden behind the browser's own short-term cache.
 // Bump CACHE whenever you publish (and bump version.json + VERSION in js/app.js).
-const CACHE = 'gym-log-v63';
+const CACHE = 'gym-log-v64';
 const ASSETS = [
   './', 'index.html', 'css/styles.css',
-  'js/app.js', 'js/store.js', 'js/seed.js', 'js/days.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'js/barcode.js',
+  'js/app.js', 'js/store.js', 'js/seed.js', 'js/days.js', 'js/home.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'js/barcode.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

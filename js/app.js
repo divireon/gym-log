@@ -8,8 +8,9 @@ import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
 import { buildDays, SPLIT, DAY_TITLE } from './days.js';
+import { buildHome, HOME_MINUTES, HOW } from './home.js';
 
-const VERSION = '1.37.0'; // keep in step with version.json when publishing
+const VERSION = '1.38.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -346,8 +347,26 @@ const HEAVY_FREE = /deadlift|squat|lunge|step-up|good morning|bench press|floor 
 const EASY_TO_BAIL = /smith|dumbbell|machine|cable|plate-loaded|kettlebell|band|goblet|landmine|belt squat/i;
 const stopShort = e => e.type === 'weight' && HEAVY_FREE.test(e.name || '') && !EASY_TO_BAIL.test(e.name || '');
 
-/** What to aim for next session, based on the last one. Returns {mode, text (HTML), targets[]}; lifts also get `goal`, just the numbers. `count` = sets planned. */
-function suggest(exId, wid, count = 0) {
+/**
+ * Coming back after a break: a gap of 2+ weeks between gym workouts that is also far longer than this
+ * person's usual gap. Returns the break and how often this exercise was done since.
+ */
+function comeback(exId, wid) {
+  const w = wid && S.get('workouts', wid), now = (w && w.startedAt) || Date.now();
+  const at = finished().filter(x => !x.home && x.id !== wid && x.startedAt < now).map(x => x.startedAt);
+  let i = 0, to = now;
+  for (; i < at.length && now - to <= 60 * DAY; i++) { if (to - at[i] >= 14 * DAY) break; to = at[i]; }
+  if (i >= at.length || now - to > 60 * DAY) return null;
+  const from = at[i], days = Math.round((to - from) / DAY), usual = at.slice(i, i + 10).map((t, k, a) => t - a[k + 1]).filter(x => x > 0).sort((a, b) => a - b);
+  if (usual.length < 3 || to - from < 3 * usual[Math.floor(usual.length / 2)]) return null;
+  const sess = sessionsFor(exId).filter(s => s.w.id !== wid && s.at < now), before = sess.filter(s => s.at <= from).pop();
+  if (!before || sess.some(s => s.at > from && s.at < to)) return null; // kept it up at home
+  const since = sess.filter(s => s.at >= to).length;
+  return { days, since, sets: before.sets, ease: days >= 60 ? 0.8 : days >= 21 ? 0.9 : 0.95 };
+}
+
+/** What to aim for next session, based on the last one. Returns {mode, text (HTML), targets[]}; lifts also get `goal`, just the numbers. `count` = sets planned, `home` = a home workout. */
+function suggest(exId, wid, count = 0, home = !!(wid && S.get('workouts', wid)?.home)) {
   const e = ex(exId);
   if (!e) return null;
   const c = progCfg(e);
@@ -389,9 +408,9 @@ function suggest(exId, wid, count = 0) {
   const base = Array.from({ length: Math.max(n, last.length) }, (_, i) => last[i] || last[last.length - 1]);
   const build = (lb, repsFor) => { let k = 0; return base.map(s => isWork(s) ? { lb, reps: repsFor(+s.reps || 0, k++) } : { lb: s.lb, reps: s.reps }); };
   const weightTxt = lb => bw ? (lb > 0 ? `+${fmtNum(lb, 1)} lb × ` : '') : `${fmtNum(lb, 1)} lb × `;
-  const list = targets => {
+  const list = (targets, all = true) => {
     const heavy = targets.filter((_, i) => isWork(base[i])), now = targets.slice(0, n).filter((_, i) => isWork(base[i]));
-    const plus = isWork(base[n - 1]) ? '+' : ''; // the all-out set can be a lighter one at the end
+    const plus = all && isWork(base[n - 1]) ? '+' : ''; // the all-out set can be a lighter one at the end
     return `<b>${weightTxt(heavy[0].lb)}${(now.length ? now : heavy).map(x => x.reps).join(' / ')}${plus}</b>${bw && !W ? ' reps' : ''}`;
   };
   const short = stopShort(e);
@@ -400,7 +419,29 @@ function suggest(exId, wid, count = 0) {
   // The same reps on three or more sets: the first ones had about two more in them.
   const flat = work.length > 2 && work.every(x => x === best);
 
+  const cb = e.type === 'weight' && !W ? null : comeback(exId, wid);
+  if (cb && cb.since < 3) {
+    const W0 = Math.max(...cb.sets.map(s => +s.lb || 0)), step = Math.min(c.inc, 5), near = x => Math.round(Math.round(x / step) * step * 100) / 100;
+    const weeks = Math.round(cb.days / 7), was = cb.sets.filter(s => (+s.lb || 0) === W0).map(s => +s.reps || 0);
+    if (!cb.since) {
+      const lb = W ? Math.min(W, near(W * cb.ease)) || W : '';
+      const easy = build(lb, x => Math.max(1, Math.min(c.repMax, lb && lb < W ? x : Math.floor(x * cb.ease))));
+      return { mode: 'hold', targets: easy, goal: list(easy, false), text: `First time back after ${weeks} weeks. Start easy: ${list(easy, false)}. Stop with 2 reps left.` };
+    }
+    if (W && W < W0 && best >= c.repMin) {
+      const lb = cb.since === 1 ? Math.min(W0, Math.max(W + step, near(W0 * 0.95))) : W0;
+      if (best < c.repMax || W + c.inc < lb) {
+        const up = build(lb, (x, k) => Math.min(c.repMax, was[Math.min(k, was.length - 1)] || x));
+        return out('weight', up, `Building back up: ${list(up)}. ${finish} You did ${bw ? '+' : ''}${fmtNum(W0, 1)} lb before your break.`);
+      }
+    }
+  }
+
   if (best >= c.repMax) {
+    if (bw && !W && home) {
+      const up = build('', () => c.repMin); // no weight to add at home: make the move harder and climb again
+      return out('weight', up, `You hit ${best} reps. ${/backpack/i.test(e.name) ? 'Put more in the backpack' : 'Wear a loaded backpack or take 3 seconds on the way down'} and start again: ${list(up)}. ${finish}`);
+    }
     if (bw && !W) {
       const up = build('', x => x + 1);
       return out('weight', up, `You hit ${best} reps. Add weight (+${c.inc} lb with a belt or vest) or pick a harder variation. Otherwise beat it: ${list(up)}.`);
@@ -459,6 +500,7 @@ function stallFor(exId) {
   const bw = e.type === 'bodyweight' ? (latestBw() || 150) : 0;
   const score = s => Math.max(...s.sets.map(z => e1rm(bw + (+z.lb || 0), +z.reps || 0)));
   let best = 0, bestAt = 0, after = 0;
+  if ((comeback(exId, null) || { since: 9 }).since < 6) return null; // still building back up after a break
   for (const s of sess) {
     const v = score(s);
     if (v > best * 1.005) { best = v; bestAt = s.at; after = 0; } else after++;
@@ -1358,6 +1400,7 @@ function startWorkout(routine) {
   if (activeWorkout()) { toast('Finish your current workout first'); go('workout'); return; }
   const w = { id: S.uid(), name: routine ? routine.name : defaultWorkoutName(), routineId: routine ? routine.id : null, startedAt: Date.now(), endedAt: null, entries: [] };
   if (routine && routine.plan) w.plan = routine.items.map(it => it.exId); // from a built day: what was offered, see js/days.js
+  if (routine && routine.home) w.home = routine.home; // minutes, see js/home.js
   if (routine) for (const it of routine.items) if (ex(it.exId)) w.entries.push({ ...makeEntry(it.exId, it.sets), ss: it.ss || null });
   normalizeSS(w.entries);
   S.put('workouts', w);
@@ -1370,6 +1413,40 @@ function startDay(d) {
   const day = splitDays().days[d];
   if (day) startWorkout({ id: null, name: d, items: day.items, plan: true });
 }
+// --- home workouts (js/home.js) ---
+const homePlan = minutes => buildHome({ workouts: finished(), all: S.all('exercises'), isWork: s => setKind(s) === 'work', topOf: e => (e.type === 'time' ? 60 : progCfg(e).repMax), minutes });
+const lastHomeMin = () => { const w = finished().find(x => x.home); return w && HOME_MINUTES.includes(w.home) ? w.home : 20; };
+function startHome(minutes) {
+  startWorkout({ id: null, name: 'Home workout', items: homePlan(minutes).items, plan: true, home: minutes });
+}
+function homeCard() {
+  const last = finished().find(x => x.home);
+  return `<div class="card home-card">
+    <div class="routine-main" data-act="open" data-screen="home" data-id="home">
+      <div class="routine-name">Home workout</div>
+      <div class="muted small">Full body · no equipment · no jumping</div>
+      <div class="faint small">${last ? 'Last done ' + relDays(last.startedAt) : 'Not done yet'}</div>
+    </div>
+    <div class="home-mins">${HOME_MINUTES.map(m => `<button class="btn sm" data-act="start-home" data-min="${m}" aria-label="Start a ${m} minute home workout">${m} min</button>`).join('')}</div>
+  </div>`;
+}
+function viewHomeWorkout(id, opts = {}) {
+  const min = opts.min || lastHomeMin(), x = homePlan(min), sets = x.items.reduce((n, i) => n + i.sets, 0);
+  return `${topBar('')}
+    <div class="detail-title"><h2>Home workout</h2><div class="muted">${x.items.length} exercises · ${sets} sets · about ${x.minutes} min</div></div>
+    <div class="seg seg-wide home-seg">${HOME_MINUTES.map(m => `<button class="${m === min ? 'on' : ''}" data-act="home-min" data-min="${m}">${m} min</button>`).join('')}</div>
+    <button class="btn primary big block day-start" data-act="start-home" data-min="${min}">Start ${min} min workout</button>
+    <div class="card list">${x.items.map(it => {
+      const e = ex(it.exId), s = suggest(it.exId, null, it.sets, true);
+      return `<button class="row-item day-item" data-act="open" data-screen="exercise" data-id="${it.exId}"><div style="min-width:0">
+        <div class="day-ex">${esc(e.name)}${it.tag === 'up' ? ' <span class="badge">Harder version</span>' : ''}</div>
+        <div class="small muted">${it.sets} sets · ${s.mode === 'new' ? (e.type === 'time' ? '<b>hold as long as you can</b>' : `<b>as many as you can</b>, goal ${progCfg(e).repMin}–${progCfg(e).repMax}`) : dayGoal(s, it.sets)}</div>
+        ${HOW[e.name] ? `<div class="small faint">${HOW[e.name]}</div>` : ''}</div>${icon('chev', 18)}</button>`;
+    }).join('')}</div>
+    <p class="faint small" style="margin:10px 2px 0">Do the exercises in pairs and rest after the second one. Once a set reaches the top reps, you get a harder version next time. Short on time? Tap Finish whenever you need to, everything you did counts.</p>`;
+}
+/** The numbers of a suggestion on one line, for days not started yet. */
+const dayGoal = (s, n) => !s ? '' : s.goal ? s.goal : s.targets.length ? `<b>${s.targets.slice(0, n).map(z => fmtClock(z.sec) + (+z.lvl > 0 ? ` at level ${fmtNum(z.lvl, 1)}` : '')).join(' / ')}</b>` : s.text;
 function dayCards() {
   const { days, next } = splitDays();
   if (!next) return '';
@@ -1400,10 +1477,9 @@ function viewDay(d) {
     <button class="btn primary big block day-start" data-act="start-day" data-day="${d}">Start ${DAY_TITLE[d]}</button>
     <div class="card list">${x.items.map(it => {
       const e = ex(it.exId), s = suggest(it.exId, null, it.sets);
-      const goal = s && s.goal ? s.goal : s && s.targets.length ? `<b>${s.targets.slice(0, it.sets).map(z => fmtClock(z.sec) + (+z.lvl > 0 ? ` at level ${fmtNum(z.lvl, 1)}` : '')).join(' / ')}</b>` : s ? s.text : '';
       return `<button class="row-item day-item" data-act="open" data-screen="exercise" data-id="${it.exId}"><div style="min-width:0">
         <div class="day-ex">${esc(e.name)}${it.tag ? ` <span class="badge tag-${it.tag}">${DAY_TAGS[it.tag]}</span>` : ''}</div>
-        <div class="small muted">${it.sets} set${it.sets > 1 ? 's' : ''} · ${goal}</div></div>${icon('chev', 18)}</button>`;
+        <div class="small muted">${it.sets} set${it.sets > 1 ? 's' : ''} · ${dayGoal(s, it.sets)}</div></div>${icon('chev', 18)}</button>`;
     }).join('')}</div>
     <p class="faint small" style="margin:10px 2px 0">Built from your own training and updated after every workout. Main lifts stay, the rest take turns.${gap ? ` You haven’t trained the muscle ${esc(exName(gap.exId))} works in a while, so it’s added.` : ''} Skip an exercise twice and it stops showing up in your ${low} days.</p>`;
 }
@@ -1450,7 +1526,7 @@ function viewHome() {
       <div class="stat"><b>${weekStreak()}</b><span>week streak</span></div>
       <div class="stat"><b>${fins.length + S.all('runs').length}</b><span>all time</span></div>
     </div>
-    ${built}
+    ${fins[0] && fins[0].home ? homeCard() + built : (built || '') + homeCard()}
     <div class="stack">
       <button class="btn ${built ? '' : 'primary '}big block" data-act="start">${icon('plus')} Start empty workout</button>
       <button class="btn big block" data-act="open" data-screen="run" data-id="new">${icon('run')} Log a run</button>
@@ -1506,6 +1582,7 @@ function entryCard(w, en, i = -1) {
       <button class="icon-btn" data-act="remove-entry" aria-label="Remove exercise">${icon('x', 18)}</button>
     </div>
     ${sug ? `<div class="sug sug-${sug.mode}">${icon(sugIcon[sug.mode] || 'chev', 15)}<span>${sug.text}</span></div>` : ''}
+    ${w.home && HOW[e.name] ? `<p class="faint small how">${HOW[e.name]}</p>` : ''}
     ${stall ? `<button class="stall-tag" data-act="open" data-screen="exercise" data-id="${en.exId}">${icon('flat', 14)}<span>Stalled ~${stall.weeks} wk · tap for ideas</span></button>` : ''}
     ${warmBtn}
     <div class="set-grid set-head t-${t}"><span>Set</span><span>Last time</span>${cols.map(c => `<span>${c}</span>`).join('')}<span></span></div>
@@ -2945,6 +3022,7 @@ const SCREENS = {
   run: viewRun,
   routine: viewRoutine,
   day: viewDay,
+  home: viewHomeWorkout,
   exercise: viewExercise,
   'exercise-edit': viewExerciseEdit,
   exercises: viewExerciseList,
@@ -3154,6 +3232,8 @@ const ACTIONS = {
 
   // workout
   'start-day': el => startDay(el.dataset.day),
+  'start-home': el => startHome(Number(el.dataset.min)),
+  'home-min': el => { nav.opts = { ...nav.opts, min: Number(el.dataset.min) }; render(); },
   start: el => startWorkout(el.dataset.routine ? S.get('routines', el.dataset.routine) : null),
   'pick-ex': el => openPicker(el.dataset.for),
   pick: el => addPicked(el.dataset.id),
@@ -3279,7 +3359,9 @@ const ACTIONS = {
     const w = activeWorkout(); const { en } = findSet(w, el);
     if (!en) return;
     if (en.sets.some(s => s.done) && !(await confirmBox(`Remove ${exName(en.exId)}?`, 'Its logged sets will be removed from this workout.', 'Remove', true))) return;
-    w.entries = normalizeSS(w.entries.filter(x => x !== en)); S.put('workouts', w);
+    w.entries = normalizeSS(w.entries.filter(x => x !== en));
+    if (w.home && (w.plan || []).includes(en.exId)) w.removed = [...(w.removed || []), en.exId]; // home workouts stop offering it after two times
+    S.put('workouts', w);
     if (en.sets.some(s => s.done)) checkGoals();
     render();
   },
@@ -3324,9 +3406,9 @@ const ACTIONS = {
     if (undone) notes.push(`${undone} unchecked set${undone > 1 ? 's' : ''}`);
     if (blank) notes.push(`${blank} checked set${blank > 1 ? 's' : ''} with no numbers (go back to fill ${blank > 1 ? 'them' : 'it'} in)`);
     const kept = w.entries.map(en => ({ ...en, sets: en.sets.filter(s => keep(en, s)) })).filter(en => en.sets.length);
-    finishDay = dayFor(w.name, kept);
+    finishDay = w.home ? null : dayFor(w.name, kept);
     if (!(await confirmBox('Finish workout?', notes.length ? `${notes.join(' and ')} will be left out.` : '', 'Finish', false, 'Cancel',
-      `<div class="ss-label" style="margin-top:14px">What kind of day?</div>${dayChips(finishDay, 'pick-day')}`))) return;
+      w.home ? '' : `<div class="ss-label" style="margin-top:14px">What kind of day?</div>${dayChips(finishDay, 'pick-day')}`))) return;
     w.entries = normalizeSS(kept);
     if (finishDay) w.name = finishDay;
     else if (!w.name.trim()) w.name = defaultWorkoutName(w.startedAt);

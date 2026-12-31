@@ -132,6 +132,16 @@ const LIST = [
   ['Back Extension (Machine)', 'weight', 'Back', 60],
   ['Reverse Hyperextension', 'weight', 'Back', 60],
   ['Superman Hold', 'time', 'Back', 45],
+  // at home, no equipment (js/home.js uses these by name)
+  ['Backpack Row', 'bodyweight', 'Back', 60],
+  ['Reverse Snow Angel', 'bodyweight', 'Back', 45],
+  ['Bulgarian Split Squat (Bodyweight)', 'bodyweight', 'Legs', 60],
+  ['Reverse Lunge (Bodyweight)', 'bodyweight', 'Legs', 60],
+  ['Single-Leg Chair Squat', 'bodyweight', 'Legs', 60],
+  ['Sliding Leg Curl', 'bodyweight', 'Legs', 60],
+  ['Single-Leg Calf Raise (Bodyweight)', 'bodyweight', 'Legs', 45],
+  ['Elevated Pike Push-up', 'bodyweight', 'Shoulders', 90],
+  ['Backpack Curl', 'bodyweight', 'Arms', 45],
 
   // ===== Legs =====
   ['Squat (Barbell)', 'weight', 'Legs', 180],

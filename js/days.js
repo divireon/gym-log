@@ -35,7 +35,7 @@ export function muscleOf(e) {
       if (is(/rotation/)) return r('cuff');
       return r('shoulders', true);
     case 'Back':
-      if (is(/face pull|rear delt/)) return r('rear');
+      if (is(/face pull|rear delt|snow angel/)) return r('rear');
       if (is(/shrug/)) return r('traps');
       if (is(/extension|hyper|superman/)) return r('lowback');
       if (is(/deadlift|rack pull/)) return r('lowback', true);
@@ -71,7 +71,8 @@ const mean = a => a.reduce((x, y) => x + y, 0) / (a.length || 1);
  *   guess(entries): 'Push' | 'Pull' | 'Legs' | 'Upper' | 'Full body' | … · isWork(set): counts as a work set
  * Returns { days: { Push: { items: [{ exId, sets, tag }], sessions, last } | null, … }, next: 'Legs' | null }
  */
-export function buildDays({ workouts, ex, all, guess, isWork }) {
+export function buildDays({ workouts: every, ex, all, guess, isWork }) {
+  const workouts = every.filter(w => !w.home); // a few weeks at home must not reshape the gym days
   const now = workouts.length ? workouts[0].startedAt : 0; // measured from the last workout, so a long break changes nothing
   const stats = new Map(), sessions = { Push: [], Pull: [], Legs: [] }, lastDay = { Push: 0, Pull: 0, Legs: 0 };
   const info = new Map(), muscle = id => { if (!info.has(id)) info.set(id, muscleOf(ex(id))); return info.get(id); };
