@@ -156,6 +156,13 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 .routine { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; }
 .routine-main { flex: 1; min-width: 0; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .routine-name { font-weight: 600; font-size: 16px; }
+.day-card.off { opacity: .75; }
+.day-card.off .routine-main { cursor: default; }
+.badge.up-next, .badge.tag-main { background: var(--accent-soft); color: var(--accent); }
+.day-card .badge, .day-ex .badge { display: inline-block; vertical-align: 2px; margin-left: 4px; }
+.day-start { margin-bottom: 14px; }
+.day-ex { font-weight: 600; }
+.day-item b { color: var(--text); font-weight: 600; }
 
 /* active workout */
 .wk-title { flex: 1; min-width: 0; }
@@ -190,7 +197,8 @@ header.top.bar { display: grid; grid-template-columns: 44px 1fr minmax(44px, aut
 
 .sug { display: flex; gap: 7px; align-items: flex-start; margin: 0 4px 8px; padding: 7px 10px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: 13px; line-height: 1.35; }
 .sug .i { margin-top: 1px; }
-.sug b { color: var(--text); font-weight: 600; white-space: nowrap; }
+.sug span { min-width: 0; }
+.sug b { color: var(--text); font-weight: 600; display: inline-block; max-width: 100%; vertical-align: top; } /* stays in one piece, wraps only when there are too many sets */
 .sug-weight { background: var(--accent-soft); color: var(--accent); }
 .sug-weight b { color: var(--accent); }
 .sug-hold .i { transform: rotate(90deg); }

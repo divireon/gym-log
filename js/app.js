@@ -7,8 +7,9 @@ import * as Sync from './sync.js';
 import * as Push from './push.js';
 import { buildDemo } from './demo.js';
 import * as Tour from './tour.js';
+import { buildDays, SPLIT, DAY_TITLE } from './days.js';
 
-const VERSION = '1.36.0'; // keep in step with version.json when publishing
+const VERSION = '1.37.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -316,9 +317,11 @@ function fmtSetLong(t, s) {
   return `${fmtNum(s.lb, 1)} lb × ${s.reps}`;
 }
 
-// ---------- progression (double progression) ----------
-// Work inside a rep range. Add reps at the same weight until every working set hits the top,
-// then add weight and drop back to the bottom of the range.
+// ---------- progression (double progression, pushed hard) ----------
+// Work inside a rep range. Beat your reps at the same weight until the best set hits the top, then go
+// heavier at once. (Waiting for every set to hit the top, 12/12/12, only proves the first ones were easy.)
+// The new weight comes from what you can really lift (est. 1RM), not a flat jump. The last set is all-out,
+// except on heavy free-weight lifts where failing is dangerous: those stop one rep short.
 const LOWER_BODY = new Set(['ex_squat_barbell', 'ex_front_squat', 'ex_deadlift', 'ex_romanian_deadlift', 'ex_leg_press', 'ex_hip_thrust']);
 
 function progCfg(e) {
@@ -327,16 +330,24 @@ function progCfg(e) {
     const hard = /pull-up|chin-up|dip/i.test(e.name || '');
     repMin = hard ? 5 : 8; repMax = hard ? 10 : 15;
   } else if (e.type === 'weight') {
-    if ((e.rest || 0) >= 150) { repMin = 5; repMax = 8; }
+    if ((e.rest || 0) >= 150) { repMin = 5; repMax = 8; } else { repMin = 6; repMax = 10; }
     if (LOWER_BODY.has(e.id)) inc = 10;
   } else if (e.type === 'cardio') {
     repMin = 5; repMax = 10; inc = 1; // minutes, minutes, levels
   }
-  return { repMin: +e.repMin || repMin, repMax: +e.repMax || repMax, inc: +e.inc || inc };
+  return { repMin: (!oldRange(e) && +e.repMin) || repMin, repMax: (!oldRange(e) && +e.repMax) || repMax, inc: +e.inc || inc };
 }
+/** Up to v1.36 the edit form saved the default 8–12 with every exercise. That isn't a range someone picked. */
+const oldRange = e => e.type === 'weight' && !e.rangeSet && +e.repMin === 8 && +e.repMax === 12 && (e.rest || 0) < 150;
+const defaultRange = e => progCfg({ ...e, repMin: 0, repMax: 0 });
 
-/** What to aim for next session, based on the last one. Returns {mode, text (HTML), targets[]} */
-function suggest(exId, wid) {
+/** Heavy free-weight lifts: failing one can pin or hurt you, so the last set stops one rep short. */
+const HEAVY_FREE = /deadlift|squat|lunge|step-up|good morning|bench press|floor press|overhead press|push press|military|behind-the-neck|z press|\bclean|snatch|jerk|rack pull|skull|jm press|barbell row|pendlay|press \(barbell\)|thruster|get-up/i;
+const EASY_TO_BAIL = /smith|dumbbell|machine|cable|plate-loaded|kettlebell|band|goblet|landmine|belt squat/i;
+const stopShort = e => e.type === 'weight' && HEAVY_FREE.test(e.name || '') && !EASY_TO_BAIL.test(e.name || '');
+
+/** What to aim for next session, based on the last one. Returns {mode, text (HTML), targets[]}; lifts also get `goal`, just the numbers. `count` = sets planned. */
+function suggest(exId, wid, count = 0) {
   const e = ex(exId);
   if (!e) return null;
   const c = progCfg(e);
@@ -347,7 +358,7 @@ function suggest(exId, wid) {
       text: e.type === 'time' ? 'First time: hold as long as you can with good form.'
         : e.type === 'cardio' ? `First time: pick a level you can keep up for ${c.repMin}–${c.repMax} minutes.`
         : e.type === 'bodyweight' ? `First time: do as many clean reps as you can. Goal range is ${c.repMin}–${c.repMax}.`
-          : `First time: pick a weight you can lift for ${c.repMin}–${c.repMax} reps.`,
+          : `First time: pick a weight where ${c.repMax} reps is about all you’ve got.`,
     };
   }
   if (e.type === 'time') {
@@ -370,27 +381,54 @@ function suggest(exId, wid) {
   const bw = e.type === 'bodyweight';
   const W = Math.max(...last.map(s => +s.lb || 0));
   const isWork = s => (+s.lb || 0) === W; // lighter sets are treated as warm-ups and left alone
-  const work = last.filter(isWork);
-  const fmtT = (lb, reps) => bw ? (lb > 0 ? `+${fmtNum(lb, 1)} lb × ${reps}` : `${reps} reps`) : `${fmtNum(lb, 1)} lb × ${reps}`;
+  const work = last.filter(isWork).map(s => +s.reps || 0);
+  const best = Math.max(...work);
+  // As many targets as there are sets today (an extra set takes the last one's numbers).
+  const today = wid && (S.get('workouts', wid)?.entries || []).find(x => x.exId === exId);
+  const n = count || (today && workSets(today.sets).length) || last.length;
+  const base = Array.from({ length: Math.max(n, last.length) }, (_, i) => last[i] || last[last.length - 1]);
+  const build = (lb, repsFor) => { let k = 0; return base.map(s => isWork(s) ? { lb, reps: repsFor(+s.reps || 0, k++) } : { lb: s.lb, reps: s.reps }); };
+  const weightTxt = lb => bw ? (lb > 0 ? `+${fmtNum(lb, 1)} lb × ` : '') : `${fmtNum(lb, 1)} lb × `;
+  const list = targets => {
+    const heavy = targets.filter((_, i) => isWork(base[i])), now = targets.slice(0, n).filter((_, i) => isWork(base[i]));
+    const plus = isWork(base[n - 1]) ? '+' : ''; // the all-out set can be a lighter one at the end
+    return `<b>${weightTxt(heavy[0].lb)}${(now.length ? now : heavy).map(x => x.reps).join(' / ')}${plus}</b>${bw && !W ? ' reps' : ''}`;
+  };
+  const short = stopShort(e);
+  const finish = n > 1 ? (short ? 'Last set: stop 1 rep short of failure.' : 'Last set all-out.') : (short ? 'Stop 1 rep short of failure.' : 'Go all-out.');
+  const out = (mode, targets, text) => ({ mode, targets, allOut: true, text, goal: list(targets) });
+  // The same reps on three or more sets: the first ones had about two more in them.
+  const flat = work.length > 2 && work.every(x => x === best);
 
-  if (work.every(s => (+s.reps || 0) >= c.repMax)) {
+  if (best >= c.repMax) {
     if (bw && !W) {
-      return { mode: 'weight', targets: last.map(s => ({ lb: '', reps: s.reps })), text: `You hit ${c.repMax}+ reps on every set. Time to add weight (+${c.inc} lb with a belt or vest), or move to a harder variation.` };
+      const up = build('', x => x + 1);
+      return out('weight', up, `You hit ${best} reps. Add weight (+${c.inc} lb with a belt or vest) or pick a harder variation. Otherwise beat it: ${list(up)}.`);
     }
-    const nw = W + c.inc;
-    return {
-      mode: 'weight',
-      targets: last.map(s => isWork(s) ? { lb: nw, reps: c.repMin } : { lb: s.lb, reps: s.reps }),
-      text: `You hit ${c.repMax} reps on every set. Add weight: <b>${fmtT(nw, c.repMin)}</b>.`,
-    };
+    const body = bw ? (latestBw() || 150) : 0;
+    const max = e1rm(body + W, Math.min(best + (flat ? 2 : 0), 20)); // the formula runs wild on very high reps
+    const repsAt = lb => Math.floor(30 * (max / (body + lb) - 1) + 1e-6);
+    // The weight you could lift for one rep more than the bottom of the range, in whole jumps, at most
+    // 15% up (7.5% on heavy free-weight lifts).
+    const ideal = max / (1 + (c.repMin + 1) / 30) - body;
+    const most = Math.max(1, Math.floor((bw ? 2 * c.inc : W * (short ? 0.075 : 0.15)) / c.inc + 1e-6));
+    const nw = Math.round((W + c.inc * Math.min(most, Math.max(1, Math.floor((ideal - W) / c.inc + 1e-6)))) * 100) / 100;
+    if (W && repsAt(nw) < c.repMin - 1 && best < 20) {
+      // Light weights: the smallest jump is a big one (20 → 25 lb is +25%). Earn it with more reps first.
+      const need = Math.min(20, Math.ceil(30 * ((body + W + c.inc) * (1 + (c.repMin - 1) / 30) / (body + W) - 1) - 1e-6));
+      const up = build(W, x => Math.min(need, x + 1));
+      return out('reps', up, `+${fmtNum(c.inc, 1)} lb is a big jump from here. Earn it: ${list(up)}. ${finish} Go heavier once you hit ${need}.`);
+    }
+    const first = Math.min(c.repMax, Math.max(c.repMin - 1, repsAt(nw)));
+    const up = build(nw, (x, k) => Math.max(1, c.repMin - 1, first - (flat ? +!!k : best - x))); // later sets drop off like they did last time
+    return out('weight', up, `You hit ${best} reps. Go heavier: ${list(up)}. ${finish}`);
   }
-  const targets = last.map(s => isWork(s) ? { lb: s.lb, reps: Math.min(c.repMax, (+s.reps || 0) + 1) } : { lb: s.lb, reps: s.reps });
-  const reps = targets.filter((_, i) => isWork(last[i])).map(t => t.reps).join(' / ');
-  if (work.some(s => (+s.reps || 0) < c.repMin)) {
-    return { mode: 'hold', targets, text: `Same weight, build back up: <b>${fmtT(W, reps)}</b>. Aim for ${c.repMin}+ reps.` };
-  }
-  return { mode: 'reps', targets, text: `Add a rep: <b>${fmtT(W, reps)}</b>. Add weight once every set hits ${c.repMax}.` };
+  const targets = build(W, (x, k) => Math.min(c.repMax, x + (flat && !k ? 2 : 1)));
+  if (best < c.repMin) return out('hold', targets, `Same weight, build back up: ${list(targets)}. ${finish} Get set 1 to ${c.repMin}+.`);
+  return out('reps', targets, `${flat ? 'Set 1 had more in it. Push' : 'Add a rep'}: ${list(targets)}. ${finish} Go heavier once you hit ${c.repMax}.`);
 }
+/** Is set j the last work set of this exercise today? That's the all-out one. */
+const isLastWork = (en, j) => setKind(en.sets[j]) === 'work' && !en.sets.slice(j + 1).some(x => setKind(x) === 'work');
 
 /** Values the set inputs suggest (and use when you tap ✓ with empty boxes). */
 function targetsFor(exId, wid) {
@@ -1319,11 +1357,55 @@ const ssJoin = (list, i, act) => {
 function startWorkout(routine) {
   if (activeWorkout()) { toast('Finish your current workout first'); go('workout'); return; }
   const w = { id: S.uid(), name: routine ? routine.name : defaultWorkoutName(), routineId: routine ? routine.id : null, startedAt: Date.now(), endedAt: null, entries: [] };
+  if (routine && routine.plan) w.plan = routine.items.map(it => it.exId); // from a built day: what was offered, see js/days.js
   if (routine) for (const it of routine.items) if (ex(it.exId)) w.entries.push({ ...makeEntry(it.exId, it.sets), ss: it.ss || null });
   normalizeSS(w.entries);
   S.put('workouts', w);
   S.setMeta('activeWorkoutId', w.id);
   go('workout');
+}
+// --- Push / Pull / Leg days built from the log (js/days.js) ---
+const splitDays = () => buildDays({ workouts: finished(), ex, all: S.all('exercises'), guess: guessDay, isWork: s => setKind(s) === 'work' });
+function startDay(d) {
+  const day = splitDays().days[d];
+  if (day) startWorkout({ id: null, name: d, items: day.items, plan: true });
+}
+function dayCards() {
+  const { days, next } = splitDays();
+  if (!next) return '';
+  const several = SPLIT.filter(d => days[d]).length > 1;
+  return `<div class="section-head"><h2>Ready to go</h2></div>
+    ${SPLIT.map(d => {
+      const x = days[d];
+      if (!x) return `<div class="card routine day-card off"><div class="routine-main"><div class="routine-name">${DAY_TITLE[d]}</div><div class="muted small">Log one ${d === 'Legs' ? 'leg' : d.toLowerCase()} workout and this day builds itself.</div></div></div>`;
+      const names = x.items.map(i => exName(i.exId));
+      return `<div class="card routine day-card">
+        <div class="routine-main" data-act="open" data-screen="day" data-id="${d}">
+          <div class="routine-name">${DAY_TITLE[d]}${d === next && several ? ' <span class="badge up-next">Up next</span>' : ''}</div>
+          <div class="muted small clamp">${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` +${names.length - 4} more` : ''}</div>
+          <div class="faint small">${x.last ? 'Last trained ' + relDays(x.last) : 'Not done yet'}</div>
+        </div>
+        <button class="btn primary sm" data-act="start-day" data-day="${d}" aria-label="Start ${DAY_TITLE[d]}">Start</button>
+      </div>`;
+    }).join('')}`;
+}
+const DAY_TAGS = { main: 'Main lift', new: 'New', back: 'Back again' };
+function viewDay(d) {
+  const x = SPLIT.includes(d) && splitDays().days[d];
+  if (!x) return notFound();
+  const sets = x.items.reduce((n, i) => n + i.sets, 0), low = d === 'Legs' ? 'leg' : d.toLowerCase();
+  const gap = x.items.find(i => i.tag === 'new' || i.tag === 'back');
+  return `${topBar('')}
+    <div class="detail-title"><h2>${DAY_TITLE[d]}</h2><div class="muted">${x.items.length} exercises · ${sets} sets${x.last ? ` · last trained ${relDays(x.last)}` : ''}</div></div>
+    <button class="btn primary big block day-start" data-act="start-day" data-day="${d}">Start ${DAY_TITLE[d]}</button>
+    <div class="card list">${x.items.map(it => {
+      const e = ex(it.exId), s = suggest(it.exId, null, it.sets);
+      const goal = s && s.goal ? s.goal : s && s.targets.length ? `<b>${s.targets.slice(0, it.sets).map(z => fmtClock(z.sec) + (+z.lvl > 0 ? ` at level ${fmtNum(z.lvl, 1)}` : '')).join(' / ')}</b>` : s ? s.text : '';
+      return `<button class="row-item day-item" data-act="open" data-screen="exercise" data-id="${it.exId}"><div style="min-width:0">
+        <div class="day-ex">${esc(e.name)}${it.tag ? ` <span class="badge tag-${it.tag}">${DAY_TAGS[it.tag]}</span>` : ''}</div>
+        <div class="small muted">${it.sets} set${it.sets > 1 ? 's' : ''} · ${goal}</div></div>${icon('chev', 18)}</button>`;
+    }).join('')}</div>
+    <p class="faint small" style="margin:10px 2px 0">Built from your own training and updated after every workout. Main lifts stay, the rest take turns.${gap ? ` You haven’t trained the muscle ${esc(exName(gap.exId))} works in a while, so it’s added.` : ''} Skip an exercise twice and it stops showing up in your ${low} days.</p>`;
 }
 function discardWorkout(w) {
   S.remove('workouts', w.id);
@@ -1360,7 +1442,7 @@ function findSet(w, el) {
 function viewHome() {
   const routines = S.all('routines').sort((a, b) => a.name.localeCompare(b.name));
   const wk = activities().filter(t => t >= weekStart(Date.now())).length;
-  const fins = finished();
+  const fins = finished(), built = dayCards();
   return `<header class="top"><h1>Workout</h1><button class="icon-btn gear-btn" data-act="open" data-screen="settings" aria-label="Settings">${icon('gear', 22)}</button></header>
     ${updateBanner()}
     <div class="stats3">
@@ -1368,11 +1450,12 @@ function viewHome() {
       <div class="stat"><b>${weekStreak()}</b><span>week streak</span></div>
       <div class="stat"><b>${fins.length + S.all('runs').length}</b><span>all time</span></div>
     </div>
+    ${built}
     <div class="stack">
-      <button class="btn primary big block" data-act="start">${icon('plus')} Start empty workout</button>
+      <button class="btn ${built ? '' : 'primary '}big block" data-act="start">${icon('plus')} Start empty workout</button>
       <button class="btn big block" data-act="open" data-screen="run" data-id="new">${icon('run')} Log a run</button>
     </div>
-    <div class="section-head"><h2>Routines</h2><button class="btn ghost sm" data-act="open" data-screen="routine" data-id="new">${icon('plus', 18)} New</button></div>
+    <div class="section-head"><h2>${built ? 'My routines' : 'Routines'}</h2><button class="btn ghost sm" data-act="open" data-screen="routine" data-id="new">${icon('plus', 18)} New</button></div>
     ${routines.length ? routines.map(r => {
       const names = r.items.map(i => exName(i.exId));
       const last = fins.find(w => w.routineId === r.id);
@@ -1426,7 +1509,7 @@ function entryCard(w, en, i = -1) {
     ${stall ? `<button class="stall-tag" data-act="open" data-screen="exercise" data-id="${en.exId}">${icon('flat', 14)}<span>Stalled ~${stall.weeks} wk · tap for ideas</span></button>` : ''}
     ${warmBtn}
     <div class="set-grid set-head t-${t}"><span>Set</span><span>Last time</span>${cols.map(c => `<span>${c}</span>`).join('')}<span></span></div>
-    ${en.sets.map((s, j) => `<div class="swipe" data-set="${s.id}"><button class="swipe-del" data-act="swipe-del" aria-label="Delete set" tabindex="-1">Delete</button>${setRow(t, en, s, j, prev, targets, w.id)}</div>`).join('')}
+    ${en.sets.map((s, j) => `<div class="swipe" data-set="${s.id}"><button class="swipe-del" data-act="swipe-del" aria-label="Delete set" tabindex="-1">Delete</button>${setRow(t, en, s, j, prev, targets, w.id, !!(sug && sug.allOut))}</div>`).join('')}
     <div class="entry-foot">
       <button class="btn ghost sm" data-act="add-set">${icon('plus', 16)} Add set</button>
       ${t === 'weight' || t === 'bodyweight' ? `<button class="btn ghost sm burn-btn" data-act="add-burn">${icon('flame', 16)} Burn set</button>` : ''}
@@ -1442,7 +1525,7 @@ function setCell(f, value, placeholder, need, label) {
   return `<button class="set-in${has ? '' : ' ph'}${need ? ' need' : ''}" data-act="edit-set" data-f="${f}" aria-label="${label}">${esc(text)}</button>`;
 }
 
-function setRow(t, en, s, j, prev, targets, wid) {
+function setRow(t, en, s, j, prev, targets, wid, allOut = false) {
   const h = hintFor(en, j, targets, wid);
   const burn = isBurn(s), kind = setKind(s);
   const p = (kind !== 'work' ? (lastSession(en.exId, wid, kind) || []) : prev)[kindIndex(en, j)];
@@ -1463,7 +1546,7 @@ function setRow(t, en, s, j, prev, targets, wid) {
   } else {
     const lbPh = t === 'bodyweight' ? (+h.lb > 0 ? h.lb : '0') : num(h.lb);
     inputs = setCell('lb', num(s.lb), lbPh, missing && t === 'weight' && (s.lb === '' || s.lb == null), 'Weight')
-      + setCell('reps', num(s.reps), num(h.reps), missing && !(+s.reps > 0), 'Reps');
+      + setCell('reps', num(s.reps), num(h.reps) + (allOut && +h.reps > 0 && isLastWork(en, j) ? '+' : ''), missing && !(+s.reps > 0), 'Reps');
   }
   return `<div class="set-grid set t-${t} ${s.done ? 'done' : ''} ${s.pr ? 'pr' : ''} ${kind === 'warm' ? 'warm' : ''}" data-set="${s.id}">
     <span class="set-no"${kind === 'warm' ? ' aria-label="Warm-up set"' : ''}>${setLabel(en, j)}</span>
@@ -1693,7 +1776,7 @@ function viewExerciseEdit() {
         <label class="field"><span>Add (levels)</span><input class="input" inputmode="decimal" data-bind="x-inc" value="${esc(e.inc)}"></label>
       </div>` : ''}
     ${e.type !== 'time' && e.type !== 'cardio' ? `<div class="section-head"><h2>Progression</h2></div>
-      <p class="muted small" style="margin:-2px 2px 12px">Add reps at the same weight until every set reaches the top of the range, then add weight and drop back to the bottom.</p>
+      <p class="muted small" style="margin:-2px 2px 12px">Beat your reps at the same weight. Once a set reaches the top of the range, the app picks a heavier weight from your real strength, in steps of the number under Add.</p>
       <div class="field-row three">
         <label class="field"><span>Min reps</span><input class="input" inputmode="numeric" data-bind="x-repMin" value="${esc(e.repMin)}"></label>
         <label class="field"><span>Max reps</span><input class="input" inputmode="numeric" data-bind="x-repMax" value="${esc(e.repMax)}"></label>
@@ -2861,6 +2944,7 @@ const SCREENS = {
   workout: viewWorkoutDetail,
   run: viewRun,
   routine: viewRoutine,
+  day: viewDay,
   exercise: viewExercise,
   'exercise-edit': viewExerciseEdit,
   exercises: viewExerciseList,
@@ -3069,6 +3153,7 @@ const ACTIONS = {
 
 
   // workout
+  'start-day': el => startDay(el.dataset.day),
   start: el => startWorkout(el.dataset.routine ? S.get('routines', el.dataset.routine) : null),
   'pick-ex': el => openPicker(el.dataset.for),
   pick: el => addPicked(el.dataset.id),
@@ -3094,6 +3179,7 @@ const ACTIONS = {
     // the set is still checked and rest starts. The numbers can be filled in during rest.
     const t = exType(en.exId);
     const h = hintFor(en, j, targetsFor(en.exId, w.id), w.id);
+    const guessed = (s.reps === '' || s.reps == null) && +h.reps > 0 && isLastWork(en, j) && !!(suggest(en.exId, w.id) || {}).allOut;
     if (isBurn(s)) { /* no numbers to fill in */ } else if (t === 'time' || t === 'cardio') {
       if (s.sec === '' || s.sec == null) s.sec = h.sec ?? '';
       if (t === 'cardio' && (s.lvl === '' || s.lvl == null)) s.lvl = h.lvl ?? '';
@@ -3121,6 +3207,7 @@ const ACTIONS = {
     if (nextUp) toast(`Superset: now ${exName(nextUp.exId)}`);
     else if (setMissing(t, s)) toast(rested ? 'Rest started. Tap the boxes to add your numbers.' : 'Tap the boxes to add your numbers.');
     else if (fresh) toast('New personal record!', 'gold');
+    else if (guessed) toast(`Got more than ${s.reps}? Tap the reps to fix it.`);
     checkGoals();
     popSel = `[data-set="${s.id}"] .check`;
     render();
@@ -3397,6 +3484,11 @@ const ACTIONS = {
       if (!(e.inc > 0)) { toast(cardio ? 'Enter how many levels to add' : 'Enter how much weight to add'); return; }
     }
     const rec = { ...e }; if (!rec.id) delete rec.id;
+    if (e.type === 'weight') { // an untouched range keeps following the app's default
+      const d = defaultRange(e);
+      rec.rangeSet = e.repMin !== d.repMin || e.repMax !== d.repMax;
+      if (!rec.rangeSet) rec.repMin = rec.repMax = null;
+    }
     S.put('exercises', rec);
     exDraft = null;
     toast('Exercise saved');
@@ -3548,7 +3640,11 @@ const BINDS = {
     if (n) n.innerHTML = goalNowText(goalDraft);
   },
   'x-group': el => { exDraft.group = el.value; },
-  'x-rest': el => { exDraft.rest = Number(el.value); },
+  'x-rest': el => {
+    const was = defaultRange(exDraft), same = +exDraft.repMin === was.repMin && +exDraft.repMax === was.repMax;
+    exDraft.rest = Number(el.value);
+    if (same && exDraft.type === 'weight') { const { repMin, repMax } = defaultRange(exDraft); Object.assign(exDraft, { repMin, repMax }); render(); }
+  },
   bw: el => { bwInput = el.value; },
   'ff-name': el => { if (sheetState && sheetState.draft) sheetState.draft.name = el.value; },
   'ff-kcal': el => { if (sheetState && sheetState.draft) sheetState.draft.kcal = el.value; },
@@ -3858,8 +3954,8 @@ const firstSet = () => document.querySelector('.entry .set');
 
 const TOUR_STEPS = [
   { title: 'Welcome to Gym Log', text: 'A quick look at the basics. It uses <b>sample workouts</b>, so nothing here is saved, and your own data comes back when the tour ends.', before: tourHome },
-  { target: '.card.routine', title: 'Start a workout', text: 'Save your usual workouts as <b>routines</b> and tap <b>Start</b>, or start an empty workout and add exercises as you go.', before: tourHome },
-  { target: '.entry .sug', title: 'It tells you what to lift', text: 'Based on last time, the app suggests your next step: <b>add a rep</b> or <b>add weight</b>. (The tour started Push Day for you.)', before: tourActive },
+  { target: '.card.routine', title: 'Start a workout', text: 'Tap <b>Start</b> on a Push, Pull or Leg day. The app picks the exercises and weights from what you’ve been doing. You can also save your own <b>routines</b>.', before: tourHome },
+  { target: '.entry .sug', title: 'It tells you what to lift', text: 'Based on last time, the app pushes you one step further: <b>add a rep</b> or <b>go heavier</b>. The + means as many as you can. (The tour started Push Day for you.)', before: tourActive },
   { target: firstSet, title: 'Tap ✓ after each set', text: 'Today’s targets are filled in. Tap <b>✓</b> to log the set. Did something different? Tap a number to change it.', before: tourActive },
   { target: '#rest', title: 'Rest timer starts by itself', text: 'Logging a set starts your rest. Turn on <b>lock-screen alerts</b> in Settings and your phone buzzes when it’s over.', before: tourSetDone },
   { target: '[data-act="finish"]', title: 'Finish', text: 'Tap <b>Finish</b> when you’re done to save the workout and see any new records.', before: tourActive },
