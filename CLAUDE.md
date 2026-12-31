@@ -46,7 +46,9 @@ Units: lb and miles.
   background after a launch; `downloadApp()` / `applyUpdate()` in app.js do the same for an update), so a bad connection can't
   leave half an old and half a new app. Never go back to refreshing file by file. Only `gym-log-*` caches are ever deleted:
   the owner's other app shares the same github.io address, and so the same cache storage.
-- `version.json` — read live by the app's update check ("Update available" banner).
+- `version.json` — read live by the app's update check: at launch, on coming back to the app and every 30 minutes. A newer version
+  downloads and restarts the app by itself (`autoUpdate()`), but only when `quiet()` says nothing could be interrupted or lost. Anything new
+  that must survive a restart (a new draft, timer or half-typed box on a main tab) has to be added to `quiet()`. The banner only shows after two failed tries.
 - `supabase/setup.sql` (sync table + RLS + guard trigger), `supabase/push.sql` (rest_alerts,
   push_subscriptions, pg_cron every 2 s + pg_net → Edge Function), `supabase/functions/rest-push/index.ts`
   (deployed in the dashboard as `rest-push`, JWT verification OFF, secrets VAPID_PUBLIC_KEY /
@@ -56,7 +58,7 @@ Units: lb and miles.
 Secret files `supabase/*.local.*` are gitignored and exist only on the owner's machines / password manager.
 They are only needed to redo the push setup; their values already live in Supabase.
 
-## Features (current: v1.38.1)
+## Features (current: v1.39.0)
 
 Lifting / bodyweight / timed sets; routines + freestyle; runs (stopwatch or manual); auto-start
 per-exercise rest timer; pause a workout (button next to Finish: clock stops, rest is cleared, ✓ on a set resumes; `pausedAt` + total `paused` ms + `breaks` ([from, to] pairs) on the workout, every length goes through `wLen(w)`, and `endForLen()` turns a length back into an end time); lock-screen push buzz when rest ends (the in-app beep was removed on
@@ -72,7 +74,7 @@ stall alerts (`stallFor`: best e1RM not beaten for 21 days, 28 for barbell lifts
 consistency heatmap (Sun–Sat rows, labeled); Progress and Nutrition sections reorderable + hideable (`SECTION_SETS` in app.js; `settings.progressOrder` / `progressHidden`, `foodOrder` / `foodHidden`; Nutrition bars next to each other share a card); body weight; history; workouts/routines auto-named Push/Pull/Legs/Upper/Full body;
 burn (drop) sets as a plain marker; warm-up sets (`warm: true`, auto-filled from the working weight, left out of PRs/volume/suggestions); supersets (shared `ss` id on entries and routine items, rest only after the last one); ~330 built-in exercises; Nutrition tab (internal key `food`; daily calories + protein, "My foods"
 one-tap list, built-in everyday foods with amount + unit (meals carry `dbId`/`qty`/`unit`; recents re-add the last amount; switching the unit never changes the number, owner's wish), quick add, water (collection `water` {at, oz}, goal `settings.food.water`, default 75 oz), targets from Mifflin-St Jeor + latest body weight, profile in `settings.food`,
-collections `foods` and `meals`); cloud sync; backup export/import; in-app updates (Settings → Check for updates installs a found update right away);
+collections `foods` and `meals`); cloud sync; backup export/import; automatic updates (they wait while you're in a workout or in the middle of something; Settings → Check for updates installs one right away);
 7-day nutrition averages + daily bars; barcode scan → Open Food Facts lookup, scanned foods saved in `foods` with `barcode`/`per100`/`units`;
 guided tour with sample data (Settings → Take the tour).
 
@@ -92,7 +94,7 @@ no visible difference, so it was reverted: don't redo it. Exercise search is a f
    `git config user.email 357460019+divireon@users.noreply.github.com`.
    On Windows PowerShell 5.1, pass multi-line messages with `git commit -F <file>`.
 3. `git push origin main`, then poll `https://divireon.github.io/gym-log/version.json` until it shows
-   the new version. The owner's phone picks it up via the "Update available" banner.
+   the new version. The owner's phone installs it by itself.
 4. The tour (`TOUR_STEPS`) is deliberately short, basics only (owner's wish). Keep its steps accurate; add one only for a whole new area of the app.
 
 ## Testing

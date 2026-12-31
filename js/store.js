@@ -41,10 +41,13 @@ export function exitDemo() {
 }
 
 let warned = false;
+let unsaved = false; // the last save didn't fit: what's on screen is newer than what's stored
+export const allSaved = () => !unsaved;
 function saveData() {
   if (demo) return;
-  try { localStorage.setItem(DATA_KEY, JSON.stringify(db)); }
+  try { localStorage.setItem(DATA_KEY, JSON.stringify(db)); unsaved = false; }
   catch (err) {
+    unsaved = true;
     console.error(err);
     if (!warned) { warned = true; alert('Could not save: device storage may be full. Export a backup from Settings.'); }
   }

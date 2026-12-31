@@ -10,7 +10,7 @@ import * as Tour from './tour.js';
 import { buildDays, SPLIT, DAY_TITLE } from './days.js';
 import { buildHome, HOME_MINUTES, HOW } from './home.js';
 
-const VERSION = '1.38.1'; // keep in step with version.json when publishing
+const VERSION = '1.39.0'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2846,7 +2846,7 @@ function viewSettings() {
       <div class="row-item"><span>Version</span><span class="meta">${VERSION}</span></div>
       ${updateInfo
         ? `<button class="row-item accent-row" data-act="apply-update" ${updating ? 'disabled' : ''}><span>${updating ? 'Updating…' : `Update to v${esc(updateInfo.version)}`}</span>${icon('chev', 18)}</button>`
-        : `<button class="row-item" data-act="check-update"><span>Check for updates</span>${icon('chev', 18)}</button>`}
+        : `<button class="row-item" data-act="check-update"><span>Check for updates<small class="faint block">Updates install by themselves when you’re not in the middle of something.</small></span>${icon('chev', 18)}</button>`}
       <button class="row-item" data-act="apply-update-force"><span>Reload latest version<small class="faint block">Re-downloads the app if something looks out of date. Your data isn’t touched.</small></span>${icon('chev', 18)}</button>
     </div>`;
 }
@@ -2914,11 +2914,17 @@ function updateSyncCard() {
 
 // ---------- app updates ----------
 // version.json is always fetched live (the offline layer never caches it). If it names a newer
-// version than this code, show an "Update available" banner; tapping it downloads fresh files and reloads.
-const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/seed.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'js/barcode.js', 'manifest.webmanifest'];
+// version than this code, the app downloads it and restarts into it by itself, but only at a quiet moment
+// (see quiet()). The "Update available" banner is the fallback for when that keeps failing.
+const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/store.js', 'js/seed.js', 'js/days.js', 'js/home.js', 'js/charts.js', 'js/sync.js', 'js/push.js', 'js/demo.js', 'js/tour.js', 'js/config.js', 'js/foods-db.js', 'js/barcode.js', 'manifest.webmanifest'];
 let updateInfo = null;      // { version } when a newer version is published
-let updating = false;
+let updating = false;       // you asked for it (banner or Settings)
+let installing = null;      // the download on its way, shared by a tap and the automatic update
+let staged = null;          // version already downloaded, waiting for a quiet moment to restart
+let autoFails = 0, autoNext = 0;
 let lastUpdateCheck = 0;
+let lastTouch = 0;
+for (const ev of ['pointerdown', 'pointerup', 'touchmove', 'wheel', 'keydown']) window.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
 
 function isNewer(a, b) {
   const x = String(a).split('.').map(n => parseInt(n, 10) || 0), y = String(b).split('.').map(n => parseInt(n, 10) || 0);
@@ -2936,6 +2942,7 @@ async function checkForUpdate(manual = false) {
     if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
     const had = updateInfo && updateInfo.version;
     updateInfo = isNewer(version, VERSION) ? { version } : null;
+    if (!manual) autoUpdate();
     if (manual && !updateInfo) toast(`You’re up to date (v${VERSION})`);
     if ((updateInfo && updateInfo.version) !== had) safeRender();
   } catch (err) {
@@ -2970,14 +2977,10 @@ async function downloadApp(version) {
     return files;
   } finally { clearTimeout(t); }
 }
-async function applyUpdate() {
-  if (updating) return;
-  if (navigator.onLine === false) { toast('Connect to the internet to update'); return; }
-  updating = true;
-  safeRender();
-  try {
+function install(version) {
+  return installing ||= (async () => {
     // 1) download everything first; the app you have stays as it is until all of it has arrived
-    const files = await downloadApp(updateInfo && updateInfo.version);
+    const files = await downloadApp(version);
     // 2) swap it into the offline copy
     if (window.caches) for (const k of (await caches.keys()).filter(k => k.startsWith('gym-log-'))) { // other apps on this site keep theirs
       const c = await caches.open(k);
@@ -2986,6 +2989,48 @@ async function applyUpdate() {
     // 3) install the newest offline layer and let it take over
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
     if (reg) { await reg.update().catch(() => {}); await waitForNewWorker(reg, 8000); }
+  })().finally(() => { installing = null; });
+}
+
+// Nothing a restart could interrupt or lose: a main tab, no workout, rest, run or tour going, nothing open or half typed, hands off.
+const quiet = () => document.visibilityState === 'visible' && !nav.screen && !goingBack && !isEditing()
+  && !activeWorkout() && !rest && !rcGet().startAt && !rcGet().acc && !(newRunDraft && (newRunDraft.dist || newRunDraft.time || newRunDraft.notes))
+  && !bwInput && foodDay === null && !swipeOpen && S.allSaved() && !S.isDemo() && !Tour.running() && !toastEl.classList.contains('act')
+  && !updating && Date.now() - lastTouch > 3000;
+
+async function autoUpdate() {
+  if (!updateInfo || updating || installing || navigator.onLine === false || !quiet()) return;
+  const v = updateInfo.version;
+  if (staged !== v) {
+    if (Date.now() < autoNext) return;
+    try {
+      // already restarted for this version and still not on it: don't go round in circles
+      const last = JSON.parse(localStorage.getItem('gym.autoUpdate') || 'null');
+      if (last && last.v === v && Date.now() - last.at < 60 * 60 * 1000) throw new Error('restarted, but still on ' + VERSION);
+      await install(v);
+      staged = v;
+    } catch (err) {
+      console.warn('auto update', err);
+      autoNext = Date.now() + 2 * 60 * 1000;
+      if (!err.early && ++autoFails === 2) safeRender(); // now the banner shows
+      return;
+    }
+    if (!quiet()) return; // you started something meanwhile: the timer below tries again
+  }
+  try {
+    localStorage.setItem('gym.autoUpdate', JSON.stringify({ v, at: Date.now() }));
+    sessionStorage.setItem('gym.resume', JSON.stringify({ tab: nav.tab, y: window.scrollY })); // come back to the same place
+  } catch { autoFails = 2; safeRender(); return; }
+  location.reload();
+}
+
+async function applyUpdate() {
+  if (updating) return;
+  if (navigator.onLine === false) { toast('Connect to the internet to update'); return; }
+  updating = true;
+  safeRender();
+  try {
+    await install(updateInfo && updateInfo.version);
   } catch (err) {
     console.warn('update', err);
     updating = false;
@@ -2996,7 +3041,7 @@ async function applyUpdate() {
   location.reload();
 }
 
-const updateBanner = () => updateInfo
+const updateBanner = () => updateInfo && (updating || autoFails > 1)
   ? `<button class="update-banner" data-act="apply-update" ${updating ? 'disabled' : ''}>${icon('up', 18)}<span>${updating ? 'Updating…' : `Update available (v${esc(updateInfo.version)}). <b>Tap to update</b>`}</span></button>`
   : '';
 
@@ -4073,15 +4118,23 @@ function startTutorial() {
 
 // ---------- go ----------
 nameOldWorkouts();
+let resume = null; // just restarted for an update: back to where you were
+try { resume = JSON.parse(sessionStorage.getItem('gym.resume')); sessionStorage.removeItem('gym.resume'); } catch {}
+if (resume && TABS[resume.tab]) nav.tab = resume.tab;
 render();
+if (resume && resume.y) window.scrollTo(0, resume.y);
 Sync.init({ onRemote: () => { nameOldWorkouts(); safeRender(); }, onStatus: () => updateSyncCard() });
 
 // Look for app updates shortly after launch and whenever the app comes back to the foreground.
 setTimeout(() => checkForUpdate(), 1500);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') blurTextField();
-  if (document.visibilityState === 'visible' && Date.now() - lastUpdateCheck > 5 * 60 * 1000) checkForUpdate();
+  if (document.visibilityState === 'visible') { if (Date.now() - lastUpdateCheck > 60 * 1000) checkForUpdate(); else autoUpdate(); }
 });
+setInterval(() => {
+  if (document.visibilityState !== 'visible') return;
+  if (Date.now() - lastUpdateCheck > 30 * 60 * 1000) checkForUpdate(); else autoUpdate();
+}, 3000);
 window.addEventListener('pagehide', blurTextField);
 
 // Close any open text box when the phone locks or the app goes to the background, so iOS has less
