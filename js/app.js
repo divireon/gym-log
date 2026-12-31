@@ -10,7 +10,7 @@ import * as Tour from './tour.js';
 import { buildDays, SPLIT, DAY_TITLE } from './days.js';
 import { buildHome, HOME_MINUTES, HOW } from './home.js';
 
-const VERSION = '1.38.0'; // keep in step with version.json when publishing
+const VERSION = '1.38.1'; // keep in step with version.json when publishing
 const DAY = 86400000;
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -424,7 +424,8 @@ function suggest(exId, wid, count = 0, home = !!(wid && S.get('workouts', wid)?.
     const W0 = Math.max(...cb.sets.map(s => +s.lb || 0)), step = Math.min(c.inc, 5), near = x => Math.round(Math.round(x / step) * step * 100) / 100;
     const weeks = Math.round(cb.days / 7), was = cb.sets.filter(s => (+s.lb || 0) === W0).map(s => +s.reps || 0);
     if (!cb.since) {
-      const lb = W ? Math.min(W, near(W * cb.ease)) || W : '';
+      const bar = BARBELL_NAMES.test(e.name || '') && W >= 45 ? 45 : 0; // an empty bar is as light as it gets
+      const lb = W ? Math.min(W, Math.max(bar, near(W * cb.ease))) || W : '';
       const easy = build(lb, x => Math.max(1, Math.min(c.repMax, lb && lb < W ? x : Math.floor(x * cb.ease))));
       return { mode: 'hold', targets: easy, goal: list(easy, false), text: `First time back after ${weeks} weeks. Start easy: ${list(easy, false)}. Stop with 2 reps left.` };
     }
@@ -497,6 +498,7 @@ function stallFor(exId) {
   if (!e || (e.type !== 'weight' && e.type !== 'bodyweight')) return null;
   const sess = sessionsFor(exId);
   if (sess.length < 6) return null;
+  if (sess[sess.length - 1].w.home) return null; // at home the move gets harder, not the number (js/home.js)
   const bw = e.type === 'bodyweight' ? (latestBw() || 150) : 0;
   const score = s => Math.max(...s.sets.map(z => e1rm(bw + (+z.lb || 0), +z.reps || 0)));
   let best = 0, bestAt = 0, after = 0;
@@ -1451,8 +1453,7 @@ function dayCards() {
   const { days, next } = splitDays();
   if (!next) return '';
   const several = SPLIT.filter(d => days[d]).length > 1;
-  return `<div class="section-head"><h2>Ready to go</h2></div>
-    ${SPLIT.map(d => {
+  return `${SPLIT.map(d => {
       const x = days[d];
       if (!x) return `<div class="card routine day-card off"><div class="routine-main"><div class="routine-name">${DAY_TITLE[d]}</div><div class="muted small">Log one ${d === 'Legs' ? 'leg' : d.toLowerCase()} workout and this day builds itself.</div></div></div>`;
       const names = x.items.map(i => exName(i.exId));
@@ -1526,7 +1527,8 @@ function viewHome() {
       <div class="stat"><b>${weekStreak()}</b><span>week streak</span></div>
       <div class="stat"><b>${fins.length + S.all('runs').length}</b><span>all time</span></div>
     </div>
-    ${fins[0] && fins[0].home ? homeCard() + built : (built || '') + homeCard()}
+    <div class="section-head"><h2>Ready to go</h2></div>
+    ${fins[0] && fins[0].home ? homeCard() + built : built + homeCard()}
     <div class="stack">
       <button class="btn ${built ? '' : 'primary '}big block" data-act="start">${icon('plus')} Start empty workout</button>
       <button class="btn big block" data-act="open" data-screen="run" data-id="new">${icon('run')} Log a run</button>
@@ -1808,7 +1810,7 @@ function viewExercise(id, opts = {}) {
     <div class="detail-title"><h2>${esc(e.name)}</h2><div class="muted">${esc(e.group || 'Other')} · ${TYPES[t]}</div></div>
     <button class="chip" data-act="rest-sheet" data-ex="${id}" style="margin:0 0 14px">${icon('timer', 14)} Rest ${e.rest ? fmtClock(e.rest) : 'off'}</button>
     ${(() => {
-      const sug = suggest(id, null), c = progCfg(e);
+      const sug = suggest(id, null, 0, !!(sess.length && sess[sess.length - 1].w.home)), c = progCfg(e);
       return sug ? `<div class="card pad next-card"><div class="card-head"><span class="card-title">Next session</span>
         ${t !== 'time' ? `<button class="faint small" data-act="open" data-screen="exercise-edit" data-id="${id}">${c.repMin}–${c.repMax} ${t === 'cardio' ? 'min' : 'reps'}${t === 'weight' ? ` · +${c.inc} lb` : ''}</button>` : ''}</div>
         <p>${sug.text}</p>${sug.targets.length ? `<p class="faint small" style="margin-top:6px">Last time: ${(lastSession(id) || []).map(z => fmtSetShort(t, z)).join(' · ')}</p>` : ''}</div>` : '';
